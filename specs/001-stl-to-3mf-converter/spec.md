@@ -16,6 +16,10 @@
 - Q: Output Log Format → A: Plain text + Optional JSON via flag
 - Q: Multi-Object Repair Behavior → A: Repair all objects individually
 - Q: Preservation of Invalid Metadata → A: Strip by default, user-configurable via --keep-metadata
+- Q: Multiple Input Precedence → A: Raise error if both positional and --input are provided
+- Q: Repair Engine Verbosity → A: Progress bars by default, user-configurable via --verbose or --quiet
+- Q: Output Filename Pattern → A: Change extension by default, user-configurable via --output-pattern
+- Q: Voxel Resolution Control → A: Dynamic by default, user-configurable via --resolution
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -94,6 +98,9 @@ As a technical user with varied hardware, I want the tool to utilize all my CPU 
 - **FR-017**: The system MUST continue processing other files in batch mode if one fails, unless the `--fail-fast` flag is specified. Failed files MUST be logged.
 - **FR-018**: The system MUST support a `--log-format json` flag to provide machine-readable output for all operations, in addition to standard human-readable text output.
 - **FR-019**: The system MUST strip invalid or corrupt metadata by default during repair, but MUST provide a `--keep-metadata` flag to attempt preservation of all metadata.
+- **FR-020**: The system MUST provide progress bars for long-running operations by default, but MUST support `--verbose` (full fix details) and `--quiet` (errors only) flags to control output verbosity.
+- **FR-021**: The system MUST use the input basename with the `.3mf` extension for output by default, but MUST support an `--output-pattern` flag to allow custom naming (e.g., `{name}_repaired`).
+- **FR-022**: The system MUST preserve the source directory structure within the target output folder by default, but MUST support a `--flatten` flag to place all output files in the root of the output folder.
 
 ### Key Entities *(include if feature involves data)*
 
@@ -121,3 +128,4 @@ As a technical user with varied hardware, I want the tool to utilize all my CPU 
 - **A-002**: Recursive output will follow a "parallel tree" approach when `--output-folder` is used, mirroring the input structure in the target directory.
 - **A-003**: Large files will be handled via streaming or memory-mapped files to avoid loading the entire mesh into RAM when constrained.
 - **A-004**: The system will use standard CLI exit codes (0 for success, non-zero for errors).
+it codes (0 for success, non-zero for errors).
