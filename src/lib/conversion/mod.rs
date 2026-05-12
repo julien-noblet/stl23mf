@@ -1,0 +1,13 @@
+pub mod stl;
+pub mod threemf;
+
+use crate::error::Result;
+use crate::repair::engine::RepairEngine;
+use std::path::Path;
+
+pub fn convert_stl_to_3mf<P: AsRef<Path>>(input: P, output: P, engine: &RepairEngine) -> Result<()> {
+    let mesh = stl::read_stl(input)?;
+    let repaired_mesh = engine.repair(mesh)?;
+    threemf::write_threemf(output, &repaired_mesh)?;
+    Ok(())
+}

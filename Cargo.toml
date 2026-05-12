@@ -1,0 +1,36 @@
+[package]
+name = "stl23mf"
+version = "0.1.0"
+edition = "2021"
+authors = ["Julien Noblet <julien.noblet@gmail.com>"]
+description = "High-performance STL to 3MF converter and mesh repair tool"
+license = "MIT"
+
+[lib]
+name = "stl23mf"
+path = "src/lib/mod.rs"
+
+[[bin]]
+name = "stl23mf"
+path = "src/cli/main.rs"
+
+[dependencies]
+lib3mf = "0.1.6"
+stl_io = "0.11"
+baby_shark = "0.2"
+rayon = "1.8"
+memmap2 = "0.9"
+clap = { version = "4.4", features = ["derive"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+log = "0.4"
+env_logger = "0.10"
+chrono = { version = "0.4", features = ["serde"] }
+anyhow = "1.0"
+thiserror = "1.0"
+indicatif = "0.17"
+walkdir = "2.4"
+
+[dev-dependencies]
+proptest = "1.4"
+tempfile = "3.8"

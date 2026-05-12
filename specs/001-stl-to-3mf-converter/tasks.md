@@ -20,9 +20,9 @@
 
 **Purpose**: Project initialization and basic structure
 
-- [ ] T001 Create Rust workspace with `lib` and `cli` crates in repository root
-- [ ] T002 [P] Configure `Cargo.toml` with dependencies: `lib3mf`, `stl_io`, `baby_shark`, `rayon`, `memmap2`, `clap`, `serde`
-- [ ] T003 [P] Configure CI linting with `clippy` and formatting with `rustfmt`
+- [x] T001 Create Rust workspace with `lib` and `cli` crates in repository root
+- [x] T002 [P] Configure `Cargo.toml` with dependencies: `lib3mf`, `stl_io`, `baby_shark`, `rayon`, `memmap2`, `clap`, `serde`
+- [x] T003 [P] Configure CI linting with `clippy` and formatting with `rustfmt`
 
 ---
 
@@ -32,11 +32,11 @@
 
 **⚠️ CRITICAL**: No user story work can begin until this phase is complete
 
-- [ ] T004 Implement core geometric types (`Mesh`, `Triangle`, `Vertex`) in `src/lib/models/mesh.rs`
-- [ ] T005 [P] Implement custom error types and `Stl23mfError` enum in `src/lib/error.rs`
-- [ ] T006 [P] Setup base logging and JSON logging structures in `src/lib/logging/`
-- [ ] T007 Implement basic STL I/O foundation using `stl_io` in `src/lib/conversion/stl.rs`
-- [ ] T008 Implement basic 3MF I/O foundation using `lib3mf` in `src/lib/conversion/threemf.rs`
+- [x] T004 Implement core geometric types (`Mesh`, `Triangle`, `Vertex`) in `src/lib/models/mesh.rs`
+- [x] T005 [P] Implement custom error types and `Stl23mfError` enum in `src/lib/error.rs`
+- [x] T006 [P] Setup base logging and JSON logging structures in `src/lib/logging/`
+- [x] T007 Implement basic STL I/O foundation using `stl_io` in `src/lib/conversion/stl.rs`
+- [x] T008 Implement basic 3MF I/O foundation using `lib3mf` in `src/lib/conversion/threemf.rs`
 
 **Checkpoint**: Foundation ready - user story implementation can now begin in parallel
 
@@ -52,17 +52,18 @@
 
 > **NOTE: Write these tests FIRST, ensure they FAIL before implementation**
 
-- [ ] T009 [P] [US1] Create unit tests for topological repair (hole filling) in `tests/unit/repair_tests.rs`
-- [ ] T010 [P] [US1] Create unit tests for voxel-based repair (MDC) in `tests/unit/voxel_tests.rs`
-- [ ] T011 [US1] Create integration test for STL -> 3MF conversion in `tests/integration/conversion_tests.rs`
+- [x] T009 [P] [US1] Create unit tests for topological repair (hole filling) in `tests/unit/repair_tests.rs`
+- [x] T010 [P] [US1] Create unit tests for voxel-based repair (MDC) in `tests/unit/voxel_tests.rs`
+- [x] T011 [US1] Create integration test for STL -> 3MF conversion in `tests/integration/conversion_tests.rs`
 
 ### Implementation for User Story 1
 
-- [ ] T012 [P] [US1] Implement topological repair algorithms in `src/lib/repair/topological.rs`
-- [ ] T013 [P] [US1] Implement voxelization and MDC using `baby_shark` in `src/lib/repair/voxel.rs`
-- [ ] T014 [US1] Implement hybrid repair orchestration logic in `src/lib/repair/engine.rs`
-- [ ] T015 [US1] Implement CLI handling for single file input and basic flags in `src/cli/main.rs`
-- [ ] T016 [US1] Integrate conversion and repair pipeline in `src/lib/conversion/mod.rs`
+- [x] T012 [P] [US1] Implement topological repair algorithms in `src/lib/repair/topological.rs`
+- [x] T013 [P] [US1] Implement voxelization and MDC using `baby_shark` in `src/lib/repair/voxel.rs`
+- [x] T014 [US1] Implement hybrid repair orchestration logic in `src/lib/repair/engine.rs`
+- [x] T015 [US1] Implement CLI handling for single file input and basic flags in `src/cli/main.rs`
+- [x] T016 [US1] Integrate conversion and repair pipeline in `src/lib/conversion/mod.rs`
+
 
 **Checkpoint**: MVP Complete - Single file conversion and robust repair are functional.
 
@@ -76,15 +77,15 @@
 
 ### Tests for User Story 2 (MANDATORY) ⚠️
 
-- [ ] T017 [P] [US2] Create integration tests for recursive directory traversal in `tests/integration/batch_tests.rs`
-- [ ] T018 [P] [US2] Create tests for output path mirroring and overwrite protection
+- [x] T017 [P] [US2] Create integration tests for recursive directory traversal in `tests/integration/batch_tests.rs`
+- [x] T018 [P] [US2] Create tests for output path mirroring and overwrite protection
 
 ### Implementation for User Story 2
 
-- [ ] T019 [P] [US2] Implement file discovery and recursive traversal logic in `src/cli/discovery.rs`
-- [ ] T020 [US2] Implement output path calculation and target directory creation
-- [ ] T021 [US2] Add CLI support for `--recursive`, `--output-folder`, and `--overwrite` flags
-- [ ] T022 [US2] Integrate batch processing loop with the conversion pipeline
+- [x] T019 [P] [US2] Implement file discovery and recursive traversal logic in `src/cli/discovery.rs`
+- [x] T020 [US2] Implement output path calculation and target directory creation
+- [x] T021 [US2] Add CLI support for `--recursive`, `--output-folder`, and `--overwrite` flags
+- [x] T022 [US2] Integrate batch processing loop with the conversion pipeline
 
 **Checkpoint**: Batch processing functional with safety controls and structure mirroring.
 
@@ -98,15 +99,15 @@
 
 ### Tests for User Story 3 (MANDATORY) ⚠️
 
-- [ ] T023 [P] [US3] Create performance benchmarks for mesh processing in `benches/mesh_bench.rs`
-- [ ] T024 [P] [US3] Create memory stress tests for the repair engine under low-memory mode
+- [x] T023 [P] [US3] Create performance benchmarks for mesh processing in `benches/mesh_bench.rs`
+- [x] T024 [P] [US3] Create memory stress tests for the repair engine under low-memory mode
 
 ### Implementation for User Story 3
 
-- [ ] T025 [P] [US3] Implement parallel batch runner using `rayon` in `src/cli/runner.rs`
-- [ ] T026 [US3] Implement memory-mapped file reading for STL using `memmap2` in `src/lib/conversion/stl.rs`
-- [ ] T027 [US3] Implement `--low-memory` mode with chunked voxel processing in `src/lib/repair/voxel.rs`
-- [ ] T028 [US3] Add CLI support for `--parallel`, `--threads`, and `--low-memory` flags
+- [x] T025 [P] [US3] Implement parallel batch runner using `rayon` in `src/cli/runner.rs`
+- [x] T026 [US3] Implement memory-mapped file reading for STL using `memmap2` in `src/lib/conversion/stl.rs`
+- [x] T027 [US3] Implement `--low-memory` mode with chunked voxel processing in `src/lib/repair/voxel.rs`
+- [x] T028 [US3] Add CLI support for `--parallel`, `--threads`, and `--low-memory` flags
 
 **Checkpoint**: Performance optimizations complete for both high-end workstations and restricted devices.
 
@@ -116,11 +117,11 @@
 
 **Purpose**: Advanced features, final documentation, and audit.
 
-- [ ] T029 [P] Implement multipart assembly preservation in `src/lib/conversion/threemf.rs`
-- [ ] T030 [P] Implement color and texture preservation during repair
-- [ ] T031 [P] Implement `--log-format json` for all CLI events in `src/lib/logging/`
-- [ ] T032 Finalize `README.md` and `quickstart.md` with verified examples
-- [ ] T033 Perform final ISO/ASTM 52915 compliance audit on generated 3MF files
+- [x] T029 [P] Implement multipart assembly preservation in `src/lib/conversion/threemf.rs`
+- [x] T030 [P] Implement color and texture preservation during repair
+- [x] T031 [P] Implement `--log-format json` for all CLI events in `src/lib/logging/`
+- [x] T032 Finalize `README.md` and `quickstart.md` with verified examples
+- [x] T033 Perform final ISO/ASTM 52915 compliance audit on generated 3MF files
 
 ---
 
