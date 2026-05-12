@@ -1,57 +1,51 @@
 # CLI Contract: stl23mf
 
-The `stl23mf` tool is a Command Line Interface for converting and repairing 3D meshes.
+## Binary Name: `stl23mf`
 
-## Command Syntax
+## Usage
+`stl23mf [INPUT] [FLAGS] [OPTIONS]`
 
-```bash
-stl23mf [INPUT_PATH] [FLAGS]
-```
+## Arguments
+- `[INPUT]`: Path to STL file or directory. If omitted, uses current directory.
 
-### Arguments
+## Flags
+- `-r, --recursive`: Process directories recursively.
+- `-p, --parallel`: Enable parallel processing (default: true).
+- `-l, --low-memory`: Optimize for low-RAM devices (limits voxel grid size, uses streaming).
+- `-f, --fail-fast`: Stop batch processing on first error.
+- `--paranoid`: Force full voxel remeshing for extreme mesh issues.
+- `--overwrite`: Overwrite existing output files.
+- `-v, --verbose`: Enable detailed logging.
+- `-q, --quiet`: Only log errors.
+- `-h, --help`: Print help.
+- `-V, --version`: Print version.
 
-- `INPUT_PATH`: Path to an STL or 3MF file, or a directory. (Positional, or via `--input`).
-
-### Flags
-
-| Flag | Description | Default |
-| :--- | :--- | :--- |
-| `--input, -i <PATH>` | Explicit input path (file or directory). | N/A |
-| `--output-folder, -o <PATH>` | Target directory for converted files. | Input directory |
-| `--recursive, -r` | Process folders recursively. | false |
-| `--parallel, -p` | Process multiple files in parallel. | true |
-| `--threads <NUM>` | Number of threads to use. | MAX_CPU |
-| `--low-memory` | Use memory-efficient algorithms (slower). | false |
-| `--overwrite` | Overwrite existing output files. | false |
-| `--fail-fast` | Stop batch processing on first error. | false |
-| `--log-format <fmt>` | Output format: `text` or `json`. | `text` |
-| `--keep-metadata` | Attempt to preserve invalid 3MF metadata. | false |
-| `--version, -v` | Print version information. | N/A |
-| `--help, -h` | Print help information. | N/A |
+## Options
+- `-o, --output-folder <PATH>`: Target folder for output. Mirrors input structure if recursive.
+- `--output-pattern <STR>`: Custom naming pattern (e.g., `{name}_fixed`).
+- `--threads <NUM>`: Number of parallel threads (default: MAX_CPU).
+- `--resolution <VAL>`: Manual voxel resolution for repair.
+- `--log-format <TYPE>`: Log output format (`text`, `json`).
 
 ## Exit Codes
+- `0`: Success.
+- `1`: Unexpected error.
+- `2`: Invalid arguments.
+- `3`: Mesh repair failed.
+- `4`: I/O error.
 
-| Code | Meaning |
-| :--- | :--- |
-| `0` | Success (all files processed). |
-| `1` | Partial Failure (some files failed in batch mode). |
-| `2` | Critical Error (invalid arguments, I/O error, crash). |
-| `3` | Specification Violation (output failed ISO/ASTM 52915 validation). |
-
-## JSON Log Schema (`--log-format json`)
-
+## Example Output (JSON Log)
 ```json
 {
-  "timestamp": "ISO-8601",
-  "level": "INFO|WARN|ERROR",
-  "event": "processing_started|file_converted|repair_applied|error",
-  "file": "/path/to/file",
-  "details": {
-    "original_format": "STL|3MF",
-    "repair_tier": 0|1|2,
-    "issue_count": 5,
-    "duration_ms": 120,
-    "error_message": "String (if applicable)"
+  "timestamp": "2026-05-12T17:00:00Z",
+  "level": "INFO",
+  "event": "conversion_complete",
+  "data": {
+    "input": "part.stl",
+    "output": "part.3mf",
+    "repair_strategy": "hybrid",
+    "duration_ms": 1250,
+    "manifold": true
   }
 }
 ```

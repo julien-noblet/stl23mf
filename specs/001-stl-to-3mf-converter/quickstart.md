@@ -1,44 +1,41 @@
 # Quickstart: stl23mf
 
-`stl23mf` is a CLI tool for converting and repairing 3D meshes for high-quality printing.
+## Installation
+
+### From Binary (Recommended)
+Download the latest release for your platform and add it to your PATH.
+
+### From Source (Requires Rust 1.75+)
+```bash
+git clone https://github.com/user/stl23mf
+cd stl23mf
+cargo install --path .
+```
 
 ## Basic Usage
 
-Convert a single STL file to 3MF:
+### Convert a single file
 ```bash
 stl23mf model.stl
 ```
-*Outputs: `model.3mf` (repaired and compliant).*
+Outputs `model.3mf` in the same directory.
 
-## Batch Processing
-
-Convert all STL files in a directory recursively:
+### Batch process a folder recursively
 ```bash
-stl23mf ./my_models/ --recursive --output-folder ./repaired_models/
+stl23mf ./parts -r -o ./output
 ```
 
-## Advanced Options
-
-### Repair 3MF Files
-Fix a broken 3MF file while preserving its metadata and materials:
+### Repair a broken mesh (Paranoid Mode)
 ```bash
-stl23mf broken_assembly.3mf
+stl23mf broken.stl --paranoid
 ```
 
-### Resource Management
-Convert a large file on a Raspberry Pi or low-memory device:
+### Low-memory mode (e.g., Raspberry Pi)
 ```bash
-stl23mf massive_part.stl --low-memory
-```
-
-### Automation & Integration
-Output JSON logs for integration with other tools:
-```bash
-stl23mf models/ --log-format json > conversion_log.json
+stl23mf large_file.stl --low-memory
 ```
 
 ## Troubleshooting
-
-- **Collision Error**: Use `--overwrite` if you want to replace existing files.
-- **Mesh Repair Failures**: If the hybrid engine cannot fix a mesh, it will log a `CRITICAL` error with details about the topological violation.
-- **Compliance**: All outputs are validated against ISO/ASTM 52915. Use a 3MF validator to verify the output.
+- **Mesh still not manifold**: Try `--paranoid` to force voxel remeshing.
+- **Out of Memory**: Use `--low-memory` and reduce `--threads`.
+- **Permission Denied**: Ensure you have write access to the output folder.
