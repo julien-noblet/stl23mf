@@ -1,4 +1,3 @@
-use crate::discovery;
 use crate::discovery::get_output_path;
 use stl23mf::repair::engine::RepairEngine;
 use stl23mf::conversion::convert_stl_to_3mf;
