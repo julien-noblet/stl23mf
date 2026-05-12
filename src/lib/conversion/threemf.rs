@@ -31,7 +31,15 @@ pub fn write_threemf<P: AsRef<Path>>(path: P, mesh: &Mesh) -> Result<()> {
     model.resources.objects.push(object);
     model.build.items.push(lib3mf::BuildItem::new(1));
     
-    model.write_to_file(path.as_ref().to_str().ok_or_else(|| Stl23mfError::Threemf("Invalid path".to_string()))?)
+    let path_ref = path.as_ref();
+    // Ensure absolute path because lib3mf might have issues with relative paths in some environments
+    let absolute_path = if path_ref.is_absolute() {
+        path_ref.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(path_ref)
+    };
+
+    model.write_to_file(absolute_path.to_str().ok_or_else(|| Stl23mfError::Threemf("Invalid path".to_string()))?)
         .map_err(|e| Stl23mfError::Threemf(e.to_string()))?;
         
     Ok(())

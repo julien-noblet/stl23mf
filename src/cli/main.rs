@@ -63,7 +63,10 @@ fn main() -> anyhow::Result<()> {
             if input_root.is_dir() {
                 input_root.clone()
             } else {
-                input_root.parent().unwrap_or(&PathBuf::from(".")).to_path_buf()
+                // If it's a file, we want the directory it resides in
+                input_root.parent()
+                    .map(|p| if p.as_os_str().is_empty() { PathBuf::from(".") } else { p.to_path_buf() })
+                    .unwrap_or_else(|| PathBuf::from("."))
             }
         });
 
