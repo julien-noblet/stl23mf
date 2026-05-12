@@ -8,6 +8,15 @@
 
 **Input**: User description: "Create an application (command, no GUI) called stl23mf. It convert STL Files into 3MF one. It also check for mesh issues and fix them. It can handle very large files. Can be parallized (with --parallel, on by default, and have --threads MAX_CPU by default). It cans also work on little devices like Raspberry Pi (with --low-memory). It can work on multiple OS like Windows, Linux, MacOS... To repair meshes, if no library exist expect the Microsoft 3DBuilder one, you have to create one! (This library work very well but have been removed in modern windows). It can handle multiple files in folders recursively."
 
+## Clarifications
+
+### Session 2026-05-12
+- Q: CLI Input Syntax → A: Support both positional and named flags
+- Q: Batch Error Handling → A: Support both via --fail-fast flag (default: continue)
+- Q: Output Log Format → A: Plain text + Optional JSON via flag
+- Q: Multi-Object Repair Behavior → A: Repair all objects individually
+- Q: Preservation of Invalid Metadata → A: Strip by default, user-configurable via --keep-metadata
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Single File Conversion with Repair (Priority: P1)
@@ -20,7 +29,7 @@ As a 3D printing enthusiast, I want to convert a potentially broken STL file to 
 
 **Acceptance Scenarios**:
 
-1. **Given** a non-manifold STL file, **When** I run `stl23mf input.stl`, **Then** a repaired `input.3mf` is created in the same directory.
+1. **Given** a non-manifold STL file, **When** I run `stl23mf input.stl` or `stl23mf --input input.stl`, **Then** a repaired `input.3mf` is created in the same directory.
 2. **Given** a valid STL file and an output folder, **When** I run `stl23mf input.stl --output-folder ./output/`, **Then** a 3MF file is created in the specified folder.
 3. **Given** a target 3MF file already exists, **When** I run conversion without `--overwrite`, **Then** an error is displayed and the file is not modified.
 4. **Given** a target 3MF file already exists, **When** I run conversion with `--overwrite`, **Then** the file is replaced with the new conversion.
@@ -37,7 +46,7 @@ As a production manager, I want to process entire folders of STL files recursive
 
 **Acceptance Scenarios**:
 
-1. **Given** a directory with nested folders containing STL files, **When** I run `stl23mf --recursive input_dir/`, **Then** every STL file in the tree is converted to 3MF and placed alongside the source files.
+1. **Given** a directory with nested folders containing STL files, **When** I run `stl23mf --recursive input_dir/` or `stl23mf --recursive --input input_dir/`, **Then** every STL file in the tree is converted to 3MF and placed alongside the source files.
 2. **Given** an output directory is specified with `--output-folder`, **When** I run recursive conversion, **Then** the source directory structure is mirrored within the target output folder.
 
 ---
@@ -78,9 +87,13 @@ As a technical user with varied hardware, I want the tool to utilize all my CPU 
 - **FR-010**: The system MUST support an optional `--output-folder` flag to redirect converted files, defaulting to the source directory if omitted.
 - **FR-011**: The system MUST NOT overwrite existing files by default and MUST provide a clear error message if a collision occurs.
 - **FR-012**: The system MUST provide an `--overwrite` flag to allow replacing existing target files.
-- **FR-013**: The system MUST support multi-part (multi-object) 3MF files, preserving the object hierarchy and spatial relationships.
+- **FR-013**: The system MUST support multi-part (multi-object) 3MF files, repairing all objects individually while preserving the object hierarchy and spatial relationships.
 - **FR-014**: The system MUST preserve color information (vertex colors, face colors, or materials) when repairing 3MF files.
 - **FR-015**: The system MUST preserve additional media components (e.g., textures/pictures) and slicer settings (metadata/config) embedded within 3MF files.
+- **FR-016**: The system MUST support both positional arguments and the `--input` flag for specifying input files or directories.
+- **FR-017**: The system MUST continue processing other files in batch mode if one fails, unless the `--fail-fast` flag is specified. Failed files MUST be logged.
+- **FR-018**: The system MUST support a `--log-format json` flag to provide machine-readable output for all operations, in addition to standard human-readable text output.
+- **FR-019**: The system MUST strip invalid or corrupt metadata by default during repair, but MUST provide a `--keep-metadata` flag to attempt preservation of all metadata.
 
 ### Key Entities *(include if feature involves data)*
 
