@@ -66,10 +66,10 @@ As a technical user with varied hardware, I want the tool to utilize all my CPU 
 
 ### Functional Requirements
 
-- **FR-001**: The system MUST convert STL (ASCII and Binary) to 3MF format.
-- **FR-002**: The system MUST detect mesh issues (non-manifold edges, holes, self-intersections).
-- **FR-003**: The system MUST fix detected mesh issues to ensure the output is a valid "watertight" mesh.
-- **FR-004**: The system MUST support recursive folder traversal for bulk processing.
+- **FR-001**: The system MUST convert STL (ASCII and Binary) to 3MF format and MUST support 3MF-to-3MF processing for repair purposes.
+- **FR-002**: The system MUST detect mesh issues (non-manifold edges, holes, self-intersections) in both STL and 3MF inputs.
+- **FR-003**: The system MUST fix detected mesh issues to ensure the output is a valid "watertight" mesh, preserving 3MF-specific attributes during the process.
+- **FR-004**: The system MUST support recursive folder traversal for bulk processing of both .stl and .3mf files.
 - **FR-005**: The system MUST implement parallel processing of multiple files by default.
 - **FR-006**: The system MUST provide a "low-memory" mode that prioritizes stability over speed for large files.
 - **FR-007**: The system MUST be cross-platform (Windows, Linux, macOS).
@@ -78,23 +78,29 @@ As a technical user with varied hardware, I want the tool to utilize all my CPU 
 - **FR-010**: The system MUST support an optional `--output-folder` flag to redirect converted files, defaulting to the source directory if omitted.
 - **FR-011**: The system MUST NOT overwrite existing files by default and MUST provide a clear error message if a collision occurs.
 - **FR-012**: The system MUST provide an `--overwrite` flag to allow replacing existing target files.
+- **FR-013**: The system MUST support multi-part (multi-object) 3MF files, preserving the object hierarchy and spatial relationships.
+- **FR-014**: The system MUST preserve color information (vertex colors, face colors, or materials) when repairing 3MF files.
+- **FR-015**: The system MUST preserve additional media components (e.g., textures/pictures) and slicer settings (metadata/config) embedded within 3MF files.
 
 ### Key Entities *(include if feature involves data)*
 
 - **Mesh**: The geometric representation containing vertices, edges, and facets.
-- **STL File**: The input source format (triangulated surfaces).
-- **3MF File**: The output destination format (XML-based, supports metadata and units).
+- **STL File**: Triangulated surface input format.
+- **3MF File**: The primary input/output format (XML-based, supports metadata, units, materials, and textures).
 - **Repair Engine**: The core component responsible for topological analysis and correction.
+- **Media Assets**: Embedded non-geometric data like PNG/JPG textures.
+- **Metadata**: Slicer settings and project information stored within the 3MF package.
+- **Multi-Object Assembly**: The structural representation of multiple parts within a single 3MF project.
 
 ## Success Criteria *(mandatory)*
 
 ### Measurable Outcomes
 
-- **SC-001**: 100% of converted 3MF files pass "manifoldness" checks in industry-standard tools (e.g., Netfabb, PrusaSlicer).
-- **SC-002**: Conversion of a 1GB STL file completes in under 5 minutes on a modern 8-core CPU.
+- **SC-001**: 100% of converted/repaired 3MF files pass "manifoldness" checks in industry-standard tools (e.g., Netfabb, PrusaSlicer).
+- **SC-002**: Processing of a 1GB file completes in under 5 minutes on a modern 8-core CPU.
 - **SC-003**: The application runs successfully on a Raspberry Pi 4 with 2GB RAM using `--low-memory` for files up to 500MB.
-- **SC-004**: Zero data loss (original geometry preserved where topologically possible) during conversion of valid meshes.
-- **SC-005**: 100% of generated 3MF files pass the official 3MF Consortium validator for ISO/ASTM 52915 compliance.
+- **SC-004**: Zero data loss (original geometry, colors, textures, and slicer settings preserved) during conversion/repair of valid meshes.
+- **SC-005**: 100% of generated/repaired 3MF files pass the official 3MF Consortium validator for ISO/ASTM 52915 compliance.
 
 ## Assumptions
 
