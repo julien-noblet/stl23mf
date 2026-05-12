@@ -32,10 +32,16 @@ pub fn run_batch(
         }
 
         if let Some(parent) = output_file.parent() {
-            fs::create_dir_all(parent).ok();
+            if let Err(e) = fs::create_dir_all(parent) {
+                eprintln!("Error creating directory {:?}: {}", parent, e);
+            }
         }
 
         pb.set_message(format!("Processing {:?}", input_file.file_name().unwrap_or_default()));
+        
+        // Log the paths for debugging
+        // eprintln!("Debug: {:?} -> {:?}", input_file, output_file);
+
         if let Err(e) = convert_stl_to_3mf(&input_file, &output_file, engine) {
             eprintln!("Failed to process {:?}: {}", input_file, e);
         }

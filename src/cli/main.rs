@@ -40,6 +40,10 @@ struct Args {
     #[arg(long)]
     low_memory: bool,
 
+    /// Maximum RAM budget for voxel repair (examples: 8G, 4096M). Higher values can improve output quality but use more memory.
+    #[arg(long)]
+    max_ram: Option<String>,
+
     /// Log format (text, json)
     #[arg(long, default_value = "text")]
     log_format: String,
@@ -73,7 +77,27 @@ fn main() -> anyhow::Result<()> {
     let files = discovery::discover_files(&input_root, args.recursive);
     println!("Found {} files to process.", files.len());
 
-    let engine = RepairEngine::new(args.paranoid, None, args.low_memory);
+    let max_ram_bytes = args.max_ram.as_deref()
+        .map(stl23mf::repair::voxel::parse_ram_limit)
+        .transpose()?;
+
+    let safe_cap = stl23mf::repair::voxel::detect_runtime_safe_cap_bytes()
+        .unwrap_or(6u64 * 1024 * 1024 * 1024);
+    let max_ram_bytes = max_ram_bytes.map(|value| {
+        if value > safe_cap {
+            eprintln!(
+                "Requested --max-ram is above current safe cap (MemAvailable); it will be clamped to {} MiB to reduce OOM risk.",
+                safe_cap / (1024 * 1024)
+            );
+        }
+        value.min(safe_cap)
+    });
+
+    if let Some(max_ram) = max_ram_bytes {
+        println!("Using voxel RAM budget of {} MiB.", max_ram / (1024 * 1024));
+    }
+
+    let engine = RepairEngine::new(args.paranoid, None, args.low_memory, max_ram_bytes);
 
     runner::run_batch(files, &input_root, &output_root, &engine, args.overwrite, args.threads)?;
 

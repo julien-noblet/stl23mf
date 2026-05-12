@@ -17,7 +17,8 @@ path = "src/cli/main.rs"
 [dependencies]
 lib3mf = "0.1.6"
 stl_io = "0.11"
-baby_shark = "0.2"
+baby_shark = "0.3.12"
+nalgebra = "0.34"
 rayon = "1.8"
 memmap2 = "0.9"
 clap = { version = "4.4", features = ["derive"] }
