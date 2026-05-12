@@ -1,50 +1,53 @@
-# [PROJECT_NAME] Constitution
-<!-- Example: Spec Constitution, TaskFlow Constitution, etc. -->
+<!--
+Sync Impact Report
+- Version change: none -> 1.0.0
+- List of modified principles:
+    - [PRINCIPLE_1_NAME] -> I. Library-First Development
+    - [PRINCIPLE_2_NAME] -> II. CLI-First Interface
+    - [PRINCIPLE_3_NAME] -> III. Specification-Driven Development (NON-NEGOTIABLE)
+    - [PRINCIPLE_4_NAME] -> IV. Contract-Based Integration
+    - [PRINCIPLE_5_NAME] -> V. Absolute Simplicity & YAGNI
+- Added sections: Additional Constraints, Development Workflow
+- Removed sections: none
+- Templates requiring updates (✅ updated / ⚠ pending):
+    - .specify/templates/plan-template.md ✅
+    - .specify/templates/spec-template.md ✅
+    - .specify/templates/tasks-template.md ✅
+- Follow-up TODOs: none
+-->
+
+# Spec Kit Constitution
 
 ## Core Principles
 
-### [PRINCIPLE_1_NAME]
-<!-- Example: I. Library-First -->
-[PRINCIPLE_1_DESCRIPTION]
-<!-- Example: Every feature starts as a standalone library; Libraries must be self-contained, independently testable, documented; Clear purpose required - no organizational-only libraries -->
+### I. Library-First Development
+Every feature MUST start as a standalone, modular library. Libraries must be self-contained, independently testable, and documented. No organizational-only libraries are permitted; each must have a clear, functional purpose.
 
-### [PRINCIPLE_2_NAME]
-<!-- Example: II. CLI Interface -->
-[PRINCIPLE_2_DESCRIPTION]
-<!-- Example: Every library exposes functionality via CLI; Text in/out protocol: stdin/args → stdout, errors → stderr; Support JSON + human-readable formats -->
+### II. CLI-First Interface
+Every library MUST expose its primary functionality via a Command Line Interface (CLI). Use a standard text I/O protocol (stdin/args for input, stdout for successful output, and stderr for errors). Support both JSON for automation and human-readable formats for debugging.
 
-### [PRINCIPLE_3_NAME]
-<!-- Example: III. Test-First (NON-NEGOTIABLE) -->
-[PRINCIPLE_3_DESCRIPTION]
-<!-- Example: TDD mandatory: Tests written → User approved → Tests fail → Then implement; Red-Green-Refactor cycle strictly enforced -->
+### III. Specification-Driven Development (NON-NEGOTIABLE)
+TDD is mandatory: Tests MUST be written and approved before implementation starts. Implementation only begins when tests fail in the expected way. The Red-Green-Refactor cycle MUST be strictly followed and documented.
 
-### [PRINCIPLE_4_NAME]
-<!-- Example: IV. Integration Testing -->
-[PRINCIPLE_4_DESCRIPTION]
-<!-- Example: Focus areas requiring integration tests: New library contract tests, Contract changes, Inter-service communication, Shared schemas -->
+### IV. Contract-Based Integration
+Focus integration testing on library contracts. Any change to a contract requires updated tests. Inter-service communication and shared schemas MUST be validated through automated contract tests.
 
-### [PRINCIPLE_5_NAME]
-<!-- Example: V. Observability, VI. Versioning & Breaking Changes, VII. Simplicity -->
-[PRINCIPLE_5_DESCRIPTION]
-<!-- Example: Text I/O ensures debuggability; Structured logging required; Or: MAJOR.MINOR.BUILD format; Or: Start simple, YAGNI principles -->
+### V. Absolute Simplicity & YAGNI
+Prioritize simplicity in design. Do not implement features until they are explicitly required (You Ain't Gonna Need It). Text-based I/O ensures debuggability and composability. Structured logging is required for all CLI operations.
 
-## [SECTION_2_NAME]
-<!-- Example: Additional Constraints, Security Requirements, Performance Standards, etc. -->
+## Additional Constraints
+- Technology Stack: Bash, PowerShell, and Markdown-based templates.
+- Compliance: All scripts must pass internal linting and security checks.
+- Deployment: Deployment is automated via CI/CD pipelines triggered by feature branch merges.
 
-[SECTION_2_CONTENT]
-<!-- Example: Technology stack requirements, compliance standards, deployment policies, etc. -->
-
-## [SECTION_3_NAME]
-<!-- Example: Development Workflow, Review Process, Quality Gates, etc. -->
-
-[SECTION_3_CONTENT]
-<!-- Example: Code review requirements, testing gates, deployment approval process, etc. -->
+## Development Workflow
+1. **Specify**: Define requirements in a new spec file.
+2. **Plan**: Draft an implementation plan.
+3. **Tasks**: Break down the plan into actionable tasks.
+4. **Implement**: Code the solution following the Test-First principle.
+5. **Validate**: Verify the implementation against the spec and plan.
 
 ## Governance
-<!-- Example: Constitution supersedes all other practices; Amendments require documentation, approval, migration plan -->
+The Constitution supersedes all other project practices. Amendments require a formal proposal, review by the core team, and a migration plan if necessary. All Pull Requests must be verified against these principles. Use the `GEMINI.md` file for project-wide guidance and `.specify/memory/constitution.md` for governance.
 
-[GOVERNANCE_RULES]
-<!-- Example: All PRs/reviews must verify compliance; Complexity must be justified; Use [GUIDANCE_FILE] for runtime development guidance -->
-
-**Version**: [CONSTITUTION_VERSION] | **Ratified**: [RATIFICATION_DATE] | **Last Amended**: [LAST_AMENDED_DATE]
-<!-- Example: Version: 2.1.1 | Ratified: 2025-06-13 | Last Amended: 2025-07-16 -->
+**Version**: 1.0.0 | **Ratified**: 2026-05-12 | **Last Amended**: 2026-05-12
