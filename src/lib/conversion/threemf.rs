@@ -1,15 +1,38 @@
-use crate::error::Result;
+use crate::error::{Result, Stl23mfError};
 use crate::models::mesh::Mesh;
 use std::path::Path;
-use std::fs::File;
+use lib3mf;
 
 pub fn read_threemf<P: AsRef<Path>>(path: P) -> Result<Mesh> {
     let _path = path.as_ref();
-    Err(crate::error::Stl23mfError::Threemf("3MF reading not yet implemented".to_string()))
+    Err(Stl23mfError::Threemf("3MF reading not yet implemented".to_string()))
 }
 
-pub fn write_threemf<P: AsRef<Path>>(path: P, _mesh: &Mesh) -> Result<()> {
-    // Basic placeholder: create an empty file
-    File::create(path)?;
+pub fn write_threemf<P: AsRef<Path>>(path: P, mesh: &Mesh) -> Result<()> {
+    let mut model = lib3mf::Model::new();
+    
+    let mut lib3mf_mesh = lib3mf::Mesh::new();
+    
+    for v in &mesh.vertices {
+        lib3mf_mesh.vertices.push(lib3mf::Vertex::new(v.x as f64, v.y as f64, v.z as f64));
+    }
+    
+    for t in &mesh.triangles {
+        lib3mf_mesh.triangles.push(lib3mf::Triangle::new(
+            t.vertices[0],
+            t.vertices[1],
+            t.vertices[2],
+        ));
+    }
+    
+    let mut object = lib3mf::Object::new(1);
+    object.mesh = Some(lib3mf_mesh);
+    
+    model.resources.objects.push(object);
+    model.build.items.push(lib3mf::BuildItem::new(1));
+    
+    model.write_to_file(path.as_ref().to_str().ok_or_else(|| Stl23mfError::Threemf("Invalid path".to_string()))?)
+        .map_err(|e| Stl23mfError::Threemf(e.to_string()))?;
+        
     Ok(())
 }

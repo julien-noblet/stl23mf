@@ -2,12 +2,16 @@ use stl23mf::conversion::stl::write_stl;
 use stl23mf::models::mesh::{Mesh, Triangle, Vertex};
 use std::process::Command;
 use tempfile::tempdir;
+use std::fs;
 
 #[test]
 fn test_cli_conversion() {
     let dir = tempdir().unwrap();
     let input_path = dir.path().join("test.stl");
-    let output_path = dir.path().join("test.3mf");
+    let output_dir = dir.path().join("output");
+    let output_path = output_dir.join("test.3mf");
+    
+    fs::create_dir_all(&output_dir).unwrap();
     
     // Create a simple valid STL
     let mut mesh = Mesh::new();
@@ -21,10 +25,14 @@ fn test_cli_conversion() {
     
     // Run CLI
     let status = Command::new("cargo")
-        .args(["run", "--bin", "stl23mf", "--", input_path.to_str().unwrap(), "-o", dir.path().to_str().unwrap()])
+        .args(["run", "--bin", "stl23mf", "--", input_path.to_str().unwrap(), "-o", output_dir.to_str().unwrap()])
         .status()
         .expect("Failed to execute CLI");
         
     assert!(status.success());
-    // In a real test, we'd check if test.3mf exists and is valid
+    
+    // Check if test.3mf exists and is NOT 0-byte
+    assert!(output_path.exists(), "Output file does not exist");
+    let metadata = fs::metadata(&output_path).expect("Failed to get metadata");
+    assert!(metadata.len() > 0, "Output file is 0-byte");
 }
