@@ -20,8 +20,10 @@ As a 3D printing enthusiast, I want to convert a potentially broken STL file to 
 
 **Acceptance Scenarios**:
 
-1. **Given** a non-manifold STL file, **When** I run `stl23mf input.stl`, **Then** a repaired `input.3mf` is created.
-2. **Given** a valid STL file, **When** I run `stl23mf input.stl`, **Then** a 3MF file is created without unnecessary modifications.
+1. **Given** a non-manifold STL file, **When** I run `stl23mf input.stl`, **Then** a repaired `input.3mf` is created in the same directory.
+2. **Given** a valid STL file and an output folder, **When** I run `stl23mf input.stl --output-folder ./output/`, **Then** a 3MF file is created in the specified folder.
+3. **Given** a target 3MF file already exists, **When** I run conversion without `--overwrite`, **Then** an error is displayed and the file is not modified.
+4. **Given** a target 3MF file already exists, **When** I run conversion with `--overwrite`, **Then** the file is replaced with the new conversion.
 
 ---
 
@@ -35,8 +37,8 @@ As a production manager, I want to process entire folders of STL files recursive
 
 **Acceptance Scenarios**:
 
-1. **Given** a directory with nested folders containing STL files, **When** I run `stl23mf --recursive input_dir/`, **Then** every STL file in the tree is converted to 3MF.
-2. **Given** an output directory is specified, **When** I run recursive conversion, **Then** the directory structure is mirrored in the output folder.
+1. **Given** a directory with nested folders containing STL files, **When** I run `stl23mf --recursive input_dir/`, **Then** every STL file in the tree is converted to 3MF and placed alongside the source files.
+2. **Given** an output directory is specified with `--output-folder`, **When** I run recursive conversion, **Then** the source directory structure is mirrored within the target output folder.
 
 ---
 
@@ -73,6 +75,9 @@ As a technical user with varied hardware, I want the tool to utilize all my CPU 
 - **FR-007**: The system MUST be cross-platform (Windows, Linux, macOS).
 - **FR-008**: The mesh repair logic MUST match or exceed the repair quality formerly provided by Microsoft 3DBuilder. The system MUST employ a Hybrid Approach: attempt topological repair (fixing non-manifold edges and holes while preserving detail) as the primary method, falling back to robust voxel-based remeshing only for extremely broken meshes that cannot be repaired topologically.
 - **FR-009**: The system MUST produce 3MF files that are fully compliant with the ISO/ASTM 52915 standard.
+- **FR-010**: The system MUST support an optional `--output-folder` flag to redirect converted files, defaulting to the source directory if omitted.
+- **FR-011**: The system MUST NOT overwrite existing files by default and MUST provide a clear error message if a collision occurs.
+- **FR-012**: The system MUST provide an `--overwrite` flag to allow replacing existing target files.
 
 ### Key Entities *(include if feature involves data)*
 
@@ -94,6 +99,6 @@ As a technical user with varied hardware, I want the tool to utilize all my CPU 
 ## Assumptions
 
 - **A-001**: "Microsoft 3DBuilder quality" refers primarily to the ability to fix non-manifold geometry and fill complex holes without distorting the overall shape.
-- **A-002**: Recursive output will follow a "parallel tree" approach by default (mirroring input structure in a target directory) unless specified otherwise.
+- **A-002**: Recursive output will follow a "parallel tree" approach when `--output-folder` is used, mirroring the input structure in the target directory.
 - **A-003**: Large files will be handled via streaming or memory-mapped files to avoid loading the entire mesh into RAM when constrained.
 - **A-004**: The system will use standard CLI exit codes (0 for success, non-zero for errors).
