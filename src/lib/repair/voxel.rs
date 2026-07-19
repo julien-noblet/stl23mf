@@ -1,6 +1,7 @@
 use crate::error::{Result, Stl23mfError};
 use crate::models::mesh::{Mesh, Triangle, Vertex};
 use crate::repair::topological::{count_open_edges, repair_holes};
+use crate::repair::progress::{ProgressCallback, VoxelProgress};
 use baby_shark::mesh::polygon_soup::data_structure::PolygonSoup;
 use baby_shark::mesh::traits::TriangleMesh;
 use baby_shark::remeshing::voxel::{MeshingMethod, VoxelRemesher};
@@ -14,16 +15,17 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const FALLBACK_CHUNK_TRIANGLE_TARGET: usize = 900_000;
 const MIN_BUDGET_BYTES: u64 = 512 * 1024 * 1024;
 
+#[doc(hidden)]
 #[derive(Debug, Clone)]
-struct MemoryProfile {
-    budget_bytes: u64,
-    chunk_triangle_target: usize,
-    target_cells_per_axis: f32,
-    work_file_path: PathBuf,
+pub struct MemoryProfile {
+    pub budget_bytes: u64,
+    pub chunk_triangle_target: usize,
+    pub target_cells_per_axis: f32,
+    pub work_file_path: PathBuf,
 }
 
 pub fn repair_voxel(mesh: Mesh, resolution: Option<f32>) -> Result<Mesh> {
-    repair_voxel_with_mode(mesh, resolution, false, None)
+    repair_voxel_with_mode(mesh, resolution, false, None, None)
 }
 
 pub fn repair_voxel_with_mode(
@@ -31,6 +33,7 @@ pub fn repair_voxel_with_mode(
     resolution: Option<f32>,
     low_memory: bool,
     max_ram_bytes: Option<u64>,
+    progress_callback: Option<ProgressCallback>,
 ) -> Result<Mesh> {
     if mesh.vertices.is_empty() || mesh.triangles.is_empty() {
         return Ok(mesh);
@@ -55,8 +58,25 @@ pub fn repair_voxel_with_mode(
         estimated_grid / (1024 * 1024)
     );
 
+    if let Some(ref cb) = progress_callback {
+        cb(VoxelProgress {
+            stage: "Voxel Remeshing".to_string(),
+            current_chunk: None,
+            total_chunks: None,
+            progress: 0.1,
+        });
+    }
+
     let remeshed = remesh_single_mesh(&mesh, voxel_size);
     if let Ok(remeshed) = remeshed {
+        if let Some(ref cb) = progress_callback {
+            cb(VoxelProgress {
+                stage: "Boundary Hole Filling".to_string(),
+                current_chunk: None,
+                total_chunks: None,
+                progress: 0.8,
+            });
+        }
         let repaired = repair_holes(remeshed)?;
         let remaining_open_edges = count_open_edges(&repaired);
         log::info!(
@@ -65,6 +85,14 @@ pub fn repair_voxel_with_mode(
             repaired.triangles.len(),
             remaining_open_edges
         );
+        if let Some(ref cb) = progress_callback {
+            cb(VoxelProgress {
+                stage: "Repair Complete".to_string(),
+                current_chunk: None,
+                total_chunks: None,
+                progress: 1.0,
+            });
+        }
         return Ok(repaired);
     }
 
@@ -79,7 +107,7 @@ pub fn repair_voxel_with_mode(
         log::warn!(
             "Global voxel remesh failed; switching to low-memory chunked fallback (quality may degrade near chunk boundaries)."
         );
-        return repair_voxel_chunked(mesh, resolution, &profile);
+        return repair_voxel_chunked(mesh, resolution, &profile, progress_callback);
     }
 
     return Err(Stl23mfError::RepairFailed(
@@ -110,10 +138,12 @@ fn estimate_grid_bytes(mesh: &Mesh, voxel_size: f32) -> u64 {
     cells.saturating_mul(40)
 }
 
-fn repair_voxel_chunked(
+#[doc(hidden)]
+pub fn repair_voxel_chunked(
     mesh: Mesh,
     resolution: Option<f32>,
     profile: &MemoryProfile,
+    progress_callback: Option<ProgressCallback>,
 ) -> Result<Mesh> {
     let chunks = split_triangles_into_spatial_chunks(&mesh, profile.chunk_triangle_target);
     log::info!(
@@ -121,6 +151,15 @@ fn repair_voxel_chunked(
         mesh.triangles.len(),
         chunks.len()
     );
+
+    if let Some(ref cb) = progress_callback {
+        cb(VoxelProgress {
+            stage: "Starting chunked repair".to_string(),
+            current_chunk: Some(0),
+            total_chunks: Some(chunks.len()),
+            progress: 0.0,
+        });
+    }
 
     let mut work_file = File::create(&profile.work_file_path).ok();
     if let Some(file) = work_file.as_mut() {
@@ -138,6 +177,15 @@ fn repair_voxel_chunked(
     let mut merged = Mesh::new();
 
     for (chunk_index, triangle_indices) in chunks.iter().enumerate() {
+        if let Some(ref cb) = progress_callback {
+            cb(VoxelProgress {
+                stage: format!("Remeshing chunk {}/{}", chunk_index + 1, chunks.len()),
+                current_chunk: Some(chunk_index + 1),
+                total_chunks: Some(chunks.len()),
+                progress: (chunk_index as f32) / (chunks.len() as f32),
+            });
+        }
+
         let chunk_mesh = build_submesh(&mesh, triangle_indices);
         let voxel_size = resolution
             .unwrap_or_else(|| estimate_voxel_size(&chunk_mesh, profile.target_cells_per_axis));
@@ -174,6 +222,15 @@ fn repair_voxel_chunked(
         append_mesh(&mut merged, &repaired_chunk);
     }
 
+    if let Some(ref cb) = progress_callback {
+        cb(VoxelProgress {
+            stage: "Boundary Hole Filling".to_string(),
+            current_chunk: None,
+            total_chunks: None,
+            progress: 0.95,
+        });
+    }
+
     let repaired = repair_holes(merged)?;
     let remaining_open_edges = count_open_edges(&repaired);
     log::info!(
@@ -182,6 +239,16 @@ fn repair_voxel_chunked(
         repaired.triangles.len(),
         remaining_open_edges
     );
+
+    if let Some(ref cb) = progress_callback {
+        cb(VoxelProgress {
+            stage: "Repair Complete".to_string(),
+            current_chunk: None,
+            total_chunks: None,
+            progress: 1.0,
+        });
+    }
+
     Ok(repaired)
 }
 

@@ -22,9 +22,10 @@ pub fn run_batch(
     }
 
     let is_json = engine.log_format == "json";
+    let total_files = files.len();
 
     let pb = if !is_json {
-        let bar = ProgressBar::new(files.len() as u64);
+        let bar = ProgressBar::new(total_files as u64);
         bar.set_style(ProgressStyle::default_bar()
             .template("{spinner:.green} [{elapsed_precise}] [{bar:40.cyan/blue}] {pos}/{len} ({eta}) {msg}")?
             .progress_chars("#>-"));
@@ -58,7 +59,47 @@ pub fn run_batch(
             ));
         }
 
-        convert_stl_to_3mf(&input_file, &output_file, engine)?;
+        use std::io::IsTerminal;
+        let progress_callback = if is_json {
+            let file_name_str = input_file
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            Some(std::sync::Arc::new(move |progress: stl23mf::repair::progress::VoxelProgress| {
+                stl23mf::logging::json::log_json(
+                    "voxel_progress",
+                    serde_json::json!({
+                        "file": file_name_str,
+                        "stage": progress.stage,
+                        "current_chunk": progress.current_chunk,
+                        "total_chunks": progress.total_chunks,
+                        "progress": progress.progress,
+                    }),
+                );
+            }) as stl23mf::repair::progress::ProgressCallback)
+        } else if std::io::stderr().is_terminal() && total_files == 1 {
+            let progress_bar = ProgressBar::new(100);
+            progress_bar.set_style(
+                ProgressStyle::default_bar()
+                    .template("{spinner:.green} [{elapsed_precise}] [{bar:40.cyan/blue}] {pos}% ({msg})")
+                    .unwrap()
+                    .progress_chars("#>-"),
+            );
+            let pb_clone = progress_bar.clone();
+            Some(std::sync::Arc::new(move |progress: stl23mf::repair::progress::VoxelProgress| {
+                let percent = (progress.progress * 100.0) as u64;
+                pb_clone.set_position(percent);
+                pb_clone.set_message(progress.stage.clone());
+                if percent >= 100 {
+                    pb_clone.finish_and_clear();
+                }
+            }) as stl23mf::repair::progress::ProgressCallback)
+        } else {
+            None
+        };
+
+        convert_stl_to_3mf(&input_file, &output_file, engine, progress_callback)?;
 
         if let Some(ref bar) = pb {
             bar.inc(1);

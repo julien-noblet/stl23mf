@@ -59,7 +59,7 @@ fn test_selective_repair_dependency_block() {
     config.repair_planar_holes = true;
     config.repair_degenerate_faces = false;
 
-    let result = repair_selective(mesh, &config);
+    let result = repair_selective(mesh, &config, None);
     assert!(result.is_err());
     match result.err().unwrap() {
         Stl23mfError::DependentDefectBlocked(_) => {}
@@ -78,7 +78,7 @@ fn test_selective_repair_degenerate_only() {
     config.repair_planar_holes = false;
     config.repair_naked_edges = false;
 
-    let repaired = repair_selective(mesh, &config).expect("Repair failed");
+    let repaired = repair_selective(mesh, &config, None).expect("Repair failed");
     // Degenerate triangle [0, 0, 1] was removed, but the hole is still there
     assert_eq!(repaired.triangles.len(), 3);
 }

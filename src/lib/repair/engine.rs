@@ -3,6 +3,7 @@ use crate::error::Result;
 use crate::models::mesh::Mesh;
 use crate::repair::topological::{count_open_edges, repair_holes, repair_holes_with_profile};
 use crate::repair::voxel::repair_voxel_with_mode;
+use crate::repair::progress::ProgressCallback;
 use crate::repair::{repair_selective, RepairConfig};
 
 const POST_VOXEL_WELD_EPSILON: f32 = 5e-4;
@@ -40,7 +41,7 @@ impl RepairEngine {
         }
     }
 
-    pub fn repair(&self, mesh: Mesh, file_name: &str) -> Result<Mesh> {
+    pub fn repair(&self, mesh: Mesh, file_name: &str, progress_callback: Option<ProgressCallback>) -> Result<Mesh> {
         // 1. Perform pre-repair check (FR-001)
         let analysis = analyze_mesh(&mesh);
 
@@ -121,6 +122,7 @@ impl RepairEngine {
                 adaptive_resolution,
                 self.low_memory,
                 self.max_ram_bytes,
+                progress_callback.clone(),
             )?;
             let open_after_voxel = count_open_edges(&mesh);
             if open_after_voxel > 0 {
@@ -133,7 +135,7 @@ impl RepairEngine {
             Ok(mesh)
         } else {
             // New selective & conditional repair pipeline (US2)
-            repair_selective(mesh, &self.config)
+            repair_selective(mesh, &self.config, progress_callback)
         }
     }
 }

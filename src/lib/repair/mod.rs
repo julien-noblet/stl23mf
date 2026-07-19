@@ -1,6 +1,7 @@
 pub mod engine;
 pub mod topological;
 pub mod voxel;
+pub mod progress;
 
 use crate::diagnostics::analyze_mesh;
 use crate::error::{Result, Stl23mfError};
@@ -42,7 +43,13 @@ impl Default for RepairConfig {
     }
 }
 
-pub fn repair_selective(mesh: Mesh, config: &RepairConfig) -> Result<Mesh> {
+use crate::repair::progress::ProgressCallback;
+
+pub fn repair_selective(
+    mesh: Mesh,
+    config: &RepairConfig,
+    progress_callback: Option<ProgressCallback>,
+) -> Result<Mesh> {
     // 1. Pre-repair analysis pass
     let analysis = analyze_mesh(&mesh);
     if analysis.defects.is_defect_free() {
@@ -171,6 +178,7 @@ pub fn repair_selective(mesh: Mesh, config: &RepairConfig) -> Result<Mesh> {
                 config.voxel_resolution,
                 config.low_memory,
                 config.max_ram_bytes,
+                progress_callback.clone(),
             ) {
                 Ok(voxel_repaired) => {
                     repaired = voxel_repaired;
