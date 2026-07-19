@@ -64,9 +64,9 @@ graph TD
     D -->|Perform Selective Repair| E[Repaired Mesh]
     E -->|Re-Analyze Topology| F{Validation Pass}
     F -->|Remaining Defects == 0| G[Output Repaired Mesh]
-    F -->|Remaining Defects > 0| H[Log Warnings & Output Repaired Mesh]
+    F -->|Remaining Defects > 0| H[Log Fatal Error & Exit with Failure / No Output File]
 ```
 
 1.  **Duplicate/Degenerate Check**: Evaluated first. If degenerate faces are present, they are removed, causing the mesh to transition to a modified vertex/triangle state.
 2.  **Manifold Check**: Boundary edge detection and manifold checks are re-evaluated after degenerate removal.
-3.  **Post-Repair Validation**: The post-repair analysis report must verify that the targeted elements in the `DefectInventory` have been reduced to 0. If a target is not 0, a validation warning is logged.
+3.  **Post-Repair Validation**: The post-repair analysis report must verify that the targeted elements in the `DefectInventory` have been reduced to 0. If any targeted defects remain unresolved, the system logs a fatal error, discards output, and exits with a non-zero exit code.

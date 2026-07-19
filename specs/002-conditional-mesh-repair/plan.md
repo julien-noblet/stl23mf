@@ -6,7 +6,7 @@
 
 ## Summary
 
-The `stl23mf` application will be extended to perform a pre-repair analysis pass that counts and categorizes mesh defects into 8 distinct categories. The repair pipeline will conditionally run "only" if defects are detected, and it will execute "only" the specific topological or voxel repair routines required to correct the detected error categories. This selective strategy minimizes processing time and preserves the design of clean parts of the mesh.
+The `stl23mf` application will be extended to perform a pre-repair analysis pass that counts and categorizes mesh defects into 8 distinct categories. The repair pipeline will conditionally run "only" if defects are detected, and it will execute "only" the specific topological or voxel repair routines required to correct the detected error categories. Clean meshes will skip repair entirely, while multi-object assemblies will be checked and repaired per object. If targeted repairs fail or are topologically blocked by unselected errors, the operation will fail fast, exit with a non-zero code, and write no output file.
 
 ## Technical Context
 

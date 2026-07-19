@@ -4,7 +4,7 @@ use walkdir::WalkDir;
 pub fn discover_files<P: AsRef<Path>>(root: P, recursive: bool) -> Vec<PathBuf> {
     let mut files = Vec::new();
     let root = root.as_ref();
-    
+
     if root.is_file() {
         files.push(root.to_path_buf());
         return files;
@@ -26,16 +26,21 @@ pub fn discover_files<P: AsRef<Path>>(root: P, recursive: bool) -> Vec<PathBuf> 
             }
         }
     }
-    
+
     files
 }
 
 pub fn get_output_path(input_path: &Path, input_root: &Path, output_root: &Path) -> PathBuf {
     if input_path == input_root && input_path.is_file() {
-        if output_root.is_dir() || output_root.to_str().map(|s| s.ends_with('/')).unwrap_or(false) {
-             let mut output = output_root.join(input_path.file_name().unwrap());
-             output.set_extension("3mf");
-             return output;
+        if output_root.is_dir()
+            || output_root
+                .to_str()
+                .map(|s| s.ends_with('/'))
+                .unwrap_or(false)
+        {
+            let mut output = output_root.join(input_path.file_name().unwrap());
+            output.set_extension("3mf");
+            return output;
         } else {
             let mut output = output_root.to_path_buf();
             output.set_extension("3mf");

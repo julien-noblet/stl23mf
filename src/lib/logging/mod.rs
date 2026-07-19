@@ -6,7 +6,7 @@ use std::io::Write;
 
 pub fn init_logger(verbose: bool) {
     let mut builder = Builder::from_default_env();
-    
+
     let level = if verbose {
         LevelFilter::Debug
     } else {

@@ -124,3 +124,53 @@ If the mesh has 0 defects, the repair skip event is logged:
   }
 }
 ```
+
+### CLI Exit Codes
+*   `0`: Success (mesh repaired successfully, or clean mesh bypassed repair).
+*   `1`: General failure (filesystem error, invalid path).
+*   `2`: Invalid CLI arguments (e.g. invalid error type passed to `--repair-only`).
+*   `3`: Dependent defect conflict (requested repair is blocked by unselected upstream defect).
+*   `4`: Repair validation failure (targeted defects remained after repair pipeline ran).
+
+### CLI Error & Warning Scenarios (JSON Log Format)
+
+#### 1. Invalid argument passed to `--repair-only` (Exit Code 2)
+```json
+{
+  "level": "FATAL",
+  "timestamp": "2026-07-19T10:24:02Z",
+  "event": "invalid_argument",
+  "message": "Unrecognized repair type 'typo-error'. Supported types: naked-edges, planar-holes, non-planar-holes, non-manifold-edges, inverted-normals, duplicate-faces, degenerate-faces, disjoint-shells."
+}
+```
+
+#### 2. Dependent defect blocked (Exit Code 3)
+```json
+{
+  "level": "FATAL",
+  "timestamp": "2026-07-19T10:24:03Z",
+  "event": "dependent_defect_blocked",
+  "message": "Repair 'planar-holes' is topologically blocked by detected 'degenerate-faces' which is not selected for repair."
+}
+```
+
+#### 3. Post-repair validation fails (Exit Code 4)
+```json
+{
+  "level": "FATAL",
+  "timestamp": "2026-07-19T10:24:04Z",
+  "event": "repair_validation_failed",
+  "message": "Mesh repair validation failed: 4 planar-holes remained uncorrected. Output file was not written."
+}
+```
+
+#### 4. Global voxel remeshing warning during selective repair
+```json
+{
+  "level": "WARN",
+  "timestamp": "2026-07-19T10:24:05Z",
+  "event": "global_voxel_fallback",
+  "message": "Topological repair failed for 'planar-holes'. Falling back to global voxel remeshing, which has repaired all defects non-selectively."
+}
+```
+

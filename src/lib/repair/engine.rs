@@ -1,9 +1,10 @@
+use crate::diagnostics::analyze_mesh;
 use crate::error::Result;
 use crate::models::mesh::Mesh;
 use crate::repair::topological::{count_open_edges, repair_holes, repair_holes_with_profile};
 use crate::repair::voxel::repair_voxel_with_mode;
+use crate::repair::{repair_selective, RepairConfig};
 
-const VOXEL_MIN_OPEN_EDGES: usize = 10_000;
 const POST_VOXEL_WELD_EPSILON: f32 = 5e-4;
 const POST_VOXEL_MAX_REPAIR_PASSES: usize = 8;
 
@@ -12,6 +13,8 @@ pub struct RepairEngine {
     pub voxel_resolution: Option<f32>,
     pub low_memory: bool,
     pub max_ram_bytes: Option<u64>,
+    pub log_format: String,
+    pub config: RepairConfig,
 }
 
 impl RepairEngine {
@@ -20,72 +23,117 @@ impl RepairEngine {
         voxel_resolution: Option<f32>,
         low_memory: bool,
         max_ram_bytes: Option<u64>,
+        log_format: String,
+        config: RepairConfig,
     ) -> Self {
+        let mut config = config;
+        config.low_memory = low_memory;
+        config.max_ram_bytes = max_ram_bytes;
+        config.voxel_resolution = voxel_resolution;
         Self {
             paranoid,
             voxel_resolution,
             low_memory,
             max_ram_bytes,
+            log_format,
+            config,
         }
     }
 
-    pub fn repair(&self, mesh: Mesh) -> Result<Mesh> {
-        let mut mesh = mesh;
-        
-        // 1. Always attempt topological repair first
-        mesh = repair_holes(mesh)?;
-        let remaining_open_edges = count_open_edges(&mesh);
-        log::info!("Topological repair left {} open edges", remaining_open_edges);
-        
-        // 2. Run voxel repair only when explicitly requested or truly necessary.
-        // This avoids OOM on very large meshes.
-        let should_try_voxel = if self.paranoid {
-            true
-        } else {
-            remaining_open_edges >= VOXEL_MIN_OPEN_EDGES
-        };
+    pub fn repair(&self, mesh: Mesh, file_name: &str) -> Result<Mesh> {
+        // 1. Perform pre-repair check (FR-001)
+        let analysis = analyze_mesh(&mesh);
 
-        if should_try_voxel {
+        // 2. Log pre-repair check event (FR-005 / US3)
+        if self.log_format == "json" {
+            crate::logging::json::log_json(
+                "mesh_analysis",
+                serde_json::json!({
+                    "file": file_name,
+                    "vertex_count": analysis.vertex_count,
+                    "triangle_count": analysis.triangle_count,
+                    "defects": {
+                        "naked_edges": analysis.defects.naked_edges,
+                        "planar_holes": analysis.defects.planar_holes,
+                        "non_planar_holes": analysis.defects.non_planar_holes,
+                        "non_manifold_edges": analysis.defects.non_manifold_edges,
+                        "inverted_normals": analysis.defects.inverted_normals,
+                        "duplicate_faces": analysis.defects.duplicate_faces,
+                        "degenerate_faces": analysis.defects.degenerate_faces,
+                        "disjoint_shells": analysis.defects.disjoint_shells,
+                    }
+                }),
+            );
+        } else {
+            println!("Analysis results for {}:", file_name);
+            println!("  --> {} Naked edges", analysis.defects.naked_edges);
+            println!("  --> {} Planar holes", analysis.defects.planar_holes);
+            println!(
+                "  --> {} Non-Planar holes",
+                analysis.defects.non_planar_holes
+            );
+            println!(
+                "  --> {} Non-Manifold edges",
+                analysis.defects.non_manifold_edges
+            );
+            println!(
+                "  --> {} Inverted normals",
+                analysis.defects.inverted_normals
+            );
+            println!("  --> {} Duplicate faces", analysis.defects.duplicate_faces);
+            println!(
+                "  --> {} Degenerate faces",
+                analysis.defects.degenerate_faces
+            );
+            println!("  --> {} Disjoint shells", analysis.defects.disjoint_shells);
+        }
+
+        // 3. Conditional skip if mesh is defect-free (FR-003 / US1)
+        if analysis.defects.is_defect_free() {
+            if self.log_format == "json" {
+                crate::logging::json::log_json(
+                    "repair_skipped",
+                    serde_json::json!({
+                        "file": file_name,
+                        "reason": "defect_free"
+                    }),
+                );
+            } else {
+                println!(
+                    "No defects detected; skipping repair pipeline for {}.",
+                    file_name
+                );
+            }
+            return Ok(mesh);
+        }
+
+        // 4. Perform selective/paranoid repair
+        if self.paranoid {
+            // Paranoid mode: legacy behavior (force voxel remeshing directly)
+            let mut mesh = repair_holes(mesh)?;
             let adaptive_resolution = if self.low_memory && self.voxel_resolution.is_none() {
                 Some(1.0)
             } else {
                 self.voxel_resolution
             };
-
-            let input_mesh = mesh;
-            match repair_voxel_with_mode(
-                input_mesh,
+            mesh = repair_voxel_with_mode(
+                mesh,
                 adaptive_resolution,
                 self.low_memory,
                 self.max_ram_bytes,
-            ) {
-                Ok(repaired) => {
-                    mesh = repaired;
-                }
-                Err(error) => {
-                    return Err(error.into());
-                }
-            }
-
+            )?;
             let open_after_voxel = count_open_edges(&mesh);
             if open_after_voxel > 0 {
-                log::info!(
-                    "Running aggressive final topological pass after voxel ({} open edges remaining)",
-                    open_after_voxel
-                );
                 mesh = repair_holes_with_profile(
                     mesh,
                     POST_VOXEL_WELD_EPSILON,
                     POST_VOXEL_MAX_REPAIR_PASSES,
                 )?;
-                let open_after_final_topo = count_open_edges(&mesh);
-                log::info!(
-                    "Post-voxel topological pass left {} open edges",
-                    open_after_final_topo
-                );
             }
+            Ok(mesh)
+        } else {
+            // New selective & conditional repair pipeline (US2)
+            repair_selective(mesh, &self.config)
         }
-        
-        Ok(mesh)
     }
 }

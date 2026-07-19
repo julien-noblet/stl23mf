@@ -17,6 +17,15 @@ pub enum Stl23mfError {
     #[error("Validation failed: {0}")]
     ValidationFailed(String),
 
+    #[error("Invalid argument: {0}")]
+    InvalidArgument(String),
+
+    #[error("Dependent defect blocked: {0}")]
+    DependentDefectBlocked(String),
+
+    #[error("Repair validation failed: {0}")]
+    RepairValidationFailed(String),
+
     #[error("Unknown error: {0}")]
     Unknown(String),
 }

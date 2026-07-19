@@ -25,8 +25,8 @@
 
 **Purpose**: Project initialization and basic structure
 
-- [ ] T001 Configure project directory structure and check dependency status in Cargo.toml
-- [ ] T002 [P] Verify project linting and formatting settings in Cargo.toml
+- [x] T001 Configure project directory structure and check dependency status in Cargo.toml
+- [x] T002 [P] Verify project linting and formatting settings in Cargo.toml
 
 ---
 
@@ -36,9 +36,9 @@
 
 **⚠️ CRITICAL**: No user story work can begin until this phase is complete
 
-- [ ] T003 Create public Rust API structures in src/lib/diagnostics/mod.rs
-- [ ] T004 [P] Add custom error variants in src/lib/error.rs
-- [ ] T005 [P] Add unit test skeleton in tests/contract/diagnostics_tests.rs
+- [x] T003 Create public Rust API structures in src/lib/diagnostics/mod.rs
+- [x] T004 [P] Add custom error variants (argument failures, blocked dependencies, validation failures) in src/lib/error.rs
+- [x] T005 [P] Add unit test skeleton in tests/contract/diagnostics_tests.rs
 
 **Checkpoint**: Foundation ready - user story implementation can now begin in parallel
 
@@ -54,14 +54,14 @@
 
 > **NOTE: Write these tests FIRST, ensure they FAIL before implementation**
 
-- [ ] T006 [P] [US1] Create unit/contract tests for pre-repair analysis in tests/unit/diagnostics_tests.rs
-- [ ] T007 [P] [US1] Create integration test for conditional repair in tests/integration/conditional_repair_tests.rs
+- [x] T006 [P] [US1] Create unit/contract tests for pre-repair analysis in tests/unit/diagnostics_tests.rs
+- [x] T007 [P] [US1] Create integration test for conditional repair and clean bypass exit behavior in tests/integration/conditional_repair_tests.rs
 
 ### Implementation for User Story 1
 
-- [ ] T008 [US1] Implement basic defect count topology check algorithms in src/lib/diagnostics/mod.rs
-- [ ] T009 [US1] Integrate pre-repair check into RepairEngine in src/lib/repair/engine.rs
-- [ ] T010 [US1] Update CLI pipeline to invoke check in src/cli/runner.rs
+- [x] T008 [US1] Implement basic defect count topology check algorithms in src/lib/diagnostics/mod.rs
+- [x] T009 [US1] Integrate pre-repair check into RepairEngine in src/lib/repair/engine.rs
+- [x] T010 [US1] Update CLI pipeline to invoke check in src/cli/runner.rs
 
 **Checkpoint**: At this point, User Story 1 should be fully functional and testable independently.
 
@@ -75,16 +75,17 @@
 
 ### Tests for User Story 2 (MANDATORY) ⚠️
 
-- [ ] T011 [P] [US2] Create unit tests for selective error correction configuration in tests/unit/selective_repair_tests.rs
-- [ ] T012 [P] [US2] Create integration tests for selective repair options in tests/integration/selective_repair_tests.rs
+- [x] T011 [P] [US2] Create unit tests for selective error correction configuration and dependency block failures in tests/unit/selective_repair_tests.rs
+- [x] T012 [P] [US2] Create integration tests for selective repair options and invalid flag exit codes in tests/integration/selective_repair_tests.rs
 
 ### Implementation for User Story 2
 
-- [ ] T013 [US2] Implement all 8 category check algorithms in src/lib/diagnostics/mod.rs
-- [ ] T014 [US2] Implement selective repair execution logic in src/lib/repair/mod.rs
-- [ ] T015 [US2] Update RepairEngine::repair in src/lib/repair/engine.rs
-- [ ] T016 [US2] Add the --repair-only CLI argument flag parser in src/cli/main.rs
-- [ ] T017 [US2] Wire the --repair-only config in src/cli/runner.rs
+- [x] T013 [US2] Implement all 8 category check algorithms in src/lib/diagnostics/mod.rs
+- [x] T014 [US2] Implement selective repair execution logic and dependency block validation in src/lib/repair/mod.rs
+- [x] T015 [US2] Update RepairEngine::repair in src/lib/repair/engine.rs
+- [x] T016 [US2] Add the --repair-only CLI argument flag parser and keyword validation in src/cli/main.rs
+- [x] T017 [US2] Wire the --repair-only config and handle invalid arguments/dependency failure exit codes in src/cli/runner.rs
+- [x] T018 [US2] Implement the multi-object 3MF assembly processing loop in src/cli/runner.rs to check and repair each object independently
 
 **Checkpoint**: At this point, User Stories 1 AND 2 should both work independently.
 
@@ -98,12 +99,12 @@
 
 ### Tests for User Story 3 (MANDATORY) ⚠️
 
-- [ ] T018 [P] [US3] Create tests for diagnostic formatting and JSON logging in tests/integration/diagnostics_logging_tests.rs
+- [x] T019 [P] [US3] Create tests for diagnostic formatting and JSON logging in tests/integration/diagnostics_logging_tests.rs
 
 ### Implementation for User Story 3
 
-- [ ] T019 [US3] Implement FormWare-inspired diagnostic console logging in src/cli/runner.rs
-- [ ] T020 [US3] Add JSON-structured logging format support for diagnostics in src/lib/logging/json.rs
+- [x] T020 [US3] Implement FormWare-inspired diagnostic console logging in src/cli/runner.rs
+- [x] T021 [US3] Add JSON-structured logging format support for diagnostics, validation failures, and global voxel warnings in src/lib/logging/json.rs
 
 **Checkpoint**: All user stories should now be independently functional.
 
@@ -113,10 +114,10 @@
 
 **Purpose**: Improvements that affect multiple user stories
 
-- [ ] T021 [P] Fix existing broken test test_hole_filling in tests/repair_tests.rs
-- [ ] T022 [P] Fix silent false positive test in tests/voxel_tests.rs
-- [ ] T023 Run quickstart.md validation script in specs/002-conditional-mesh-repair/quickstart.md
-- [ ] T024 Perform final clippy, rustfmt, and cargo test run
+- [x] T022 [P] Fix existing broken test test_hole_filling in tests/repair_tests.rs
+- [x] T023 [P] Fix silent false positive test in tests/voxel_tests.rs
+- [x] T024 Run quickstart.md validation script in specs/002-conditional-mesh-repair/quickstart.md
+- [x] T025 Perform final clippy, rustfmt, and cargo test run
 
 ---
 
@@ -151,7 +152,7 @@
 ```bash
 # Launch all tests for User Story 1 together:
 Task: "Create unit/contract tests for pre-repair analysis in tests/unit/diagnostics_tests.rs"
-Task: "Create integration test for conditional repair in tests/integration/conditional_repair_tests.rs"
+Task: "Create integration test for conditional repair and clean bypass exit behavior in tests/integration/conditional_repair_tests.rs"
 ```
 
 ---

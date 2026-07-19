@@ -45,7 +45,8 @@ pub fn repair_voxel_with_mode(
         profile.work_file_path.display()
     );
 
-    let requested_voxel_size = resolution.unwrap_or_else(|| estimate_voxel_size(&mesh, profile.target_cells_per_axis));
+    let requested_voxel_size =
+        resolution.unwrap_or_else(|| estimate_voxel_size(&mesh, profile.target_cells_per_axis));
     let voxel_size = fit_voxel_size_to_budget(&mesh, requested_voxel_size, profile.budget_bytes);
     let estimated_grid = estimate_grid_bytes(&mesh, voxel_size);
     log::info!(
@@ -84,7 +85,6 @@ pub fn repair_voxel_with_mode(
     return Err(Stl23mfError::RepairFailed(
         "global voxel remesh failed in low-memory mode without chunking opportunity".to_string(),
     ));
-
 }
 
 fn fit_voxel_size_to_budget(mesh: &Mesh, requested_voxel_size: f32, budget_bytes: u64) -> f32 {
@@ -95,7 +95,9 @@ fn fit_voxel_size_to_budget(mesh: &Mesh, requested_voxel_size: f32, budget_bytes
     let bytes_per_cell = 12.0f32;
     let budget = budget_bytes as f32;
     let budget_limited_voxel = (volume * bytes_per_cell / budget).cbrt();
-    budget_limited_voxel.min(requested_voxel_size).clamp(0.05, 2.5)
+    budget_limited_voxel
+        .min(requested_voxel_size)
+        .clamp(0.05, 2.5)
 }
 
 fn estimate_grid_bytes(mesh: &Mesh, voxel_size: f32) -> u64 {
@@ -108,7 +110,11 @@ fn estimate_grid_bytes(mesh: &Mesh, voxel_size: f32) -> u64 {
     cells.saturating_mul(40)
 }
 
-fn repair_voxel_chunked(mesh: Mesh, resolution: Option<f32>, profile: &MemoryProfile) -> Result<Mesh> {
+fn repair_voxel_chunked(
+    mesh: Mesh,
+    resolution: Option<f32>,
+    profile: &MemoryProfile,
+) -> Result<Mesh> {
     let chunks = split_triangles_into_spatial_chunks(&mesh, profile.chunk_triangle_target);
     log::info!(
         "Voxel chunked repair: {} triangles split into {} chunks",
@@ -133,7 +139,8 @@ fn repair_voxel_chunked(mesh: Mesh, resolution: Option<f32>, profile: &MemoryPro
 
     for (chunk_index, triangle_indices) in chunks.iter().enumerate() {
         let chunk_mesh = build_submesh(&mesh, triangle_indices);
-        let voxel_size = resolution.unwrap_or_else(|| estimate_voxel_size(&chunk_mesh, profile.target_cells_per_axis));
+        let voxel_size = resolution
+            .unwrap_or_else(|| estimate_voxel_size(&chunk_mesh, profile.target_cells_per_axis));
         log::info!(
             "Chunk {}/{}: {} triangles, voxel {:.4}",
             chunk_index + 1,
@@ -222,7 +229,9 @@ fn detect_total_memory_bytes() -> Option<u64> {
 
 pub fn detect_available_memory_bytes() -> Option<u64> {
     let meminfo = std::fs::read_to_string("/proc/meminfo").ok()?;
-    let line = meminfo.lines().find(|line| line.starts_with("MemAvailable:"))?;
+    let line = meminfo
+        .lines()
+        .find(|line| line.starts_with("MemAvailable:"))?;
     let kb = line
         .split_whitespace()
         .nth(1)
@@ -244,9 +253,7 @@ pub fn detect_runtime_safe_cap_bytes() -> Option<u64> {
     let buffers = parse_kib("Buffers:").unwrap_or(0).saturating_mul(1024);
     let cached = parse_kib("Cached:").unwrap_or(0).saturating_mul(1024);
     let sreclaimable = parse_kib("SReclaimable:").unwrap_or(0).saturating_mul(1024);
-    let buff_cache = buffers
-        .saturating_add(cached)
-        .saturating_add(sreclaimable);
+    let buff_cache = buffers.saturating_add(cached).saturating_add(sreclaimable);
 
     let safe_cap = available.saturating_add(buff_cache / 2);
     Some(safe_cap.min(total))
@@ -255,7 +262,9 @@ pub fn detect_runtime_safe_cap_bytes() -> Option<u64> {
 pub fn parse_ram_limit(value: &str) -> Result<u64> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
-        return Err(Stl23mfError::ValidationFailed("--max-ram cannot be empty".to_string()));
+        return Err(Stl23mfError::ValidationFailed(
+            "--max-ram cannot be empty".to_string(),
+        ));
     }
 
     let split_at = trimmed
@@ -263,9 +272,9 @@ pub fn parse_ram_limit(value: &str) -> Result<u64> {
         .unwrap_or(trimmed.len());
     let (number_part, unit_part) = trimmed.split_at(split_at);
 
-    let number: f64 = number_part
-        .parse()
-        .map_err(|_| Stl23mfError::ValidationFailed(format!("Invalid --max-ram value: {}", value)))?;
+    let number: f64 = number_part.parse().map_err(|_| {
+        Stl23mfError::ValidationFailed(format!("Invalid --max-ram value: {}", value))
+    })?;
 
     let unit = unit_part.trim().to_ascii_lowercase();
     let multiplier = match unit.as_str() {
@@ -382,20 +391,25 @@ fn build_submesh(source: &Mesh, triangle_indices: &[usize]) -> Mesh {
         });
     }
 
-    Mesh { vertices, triangles }
+    Mesh {
+        vertices,
+        triangles,
+    }
 }
 
 fn append_mesh(destination: &mut Mesh, source: &Mesh) {
     let offset = destination.vertices.len();
     destination.vertices.extend(source.vertices.iter().cloned());
-    destination.triangles.extend(source.triangles.iter().map(|triangle| Triangle {
-        vertices: [
-            triangle.vertices[0] + offset,
-            triangle.vertices[1] + offset,
-            triangle.vertices[2] + offset,
-        ],
-        normal: triangle.normal,
-    }));
+    destination
+        .triangles
+        .extend(source.triangles.iter().map(|triangle| Triangle {
+            vertices: [
+                triangle.vertices[0] + offset,
+                triangle.vertices[1] + offset,
+                triangle.vertices[2] + offset,
+            ],
+            normal: triangle.normal,
+        }));
 }
 
 fn compute_bounds(mesh: &Mesh) -> (Vector3<f32>, Vector3<f32>) {
@@ -434,7 +448,10 @@ fn estimate_voxel_size(mesh: &Mesh, target_cells_per_axis: f32) -> f32 {
 }
 
 fn mesh_to_polygon_soup(mesh: &Mesh) -> PolygonSoup<f32> {
-    let vertices = mesh.vertices.iter().map(|vertex| Vector3::new(vertex.x, vertex.y, vertex.z));
+    let vertices = mesh
+        .vertices
+        .iter()
+        .map(|vertex| Vector3::new(vertex.x, vertex.y, vertex.z));
     let faces = mesh.triangles.iter().flat_map(|triangle| triangle.vertices);
     PolygonSoup::from_vertex_and_face_iters(vertices, faces)
 }
@@ -447,10 +464,15 @@ fn polygon_soup_to_mesh(mesh: &PolygonSoup<f32>) -> Mesh {
         })
         .collect();
 
-    let triangles = <PolygonSoup<f32> as TriangleMesh>::faces(mesh).map(|face| Triangle {
-        vertices: face,
-        normal: None,
-    }).collect();
+    let triangles = <PolygonSoup<f32> as TriangleMesh>::faces(mesh)
+        .map(|face| Triangle {
+            vertices: face,
+            normal: None,
+        })
+        .collect();
 
-    Mesh { vertices, triangles }
+    Mesh {
+        vertices,
+        triangles,
+    }
 }

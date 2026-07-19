@@ -1,9 +1,9 @@
-use serde::{Deserialize, Serialize};
-use baby_shark::mesh::traits::Triangles;
 use baby_shark::geometry::primitives::triangle3::Triangle3;
 #[allow(unused_imports)]
 use baby_shark::geometry::traits::RealNumber;
+use baby_shark::mesh::traits::Triangles;
 use nalgebra::Vector3;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Vertex {

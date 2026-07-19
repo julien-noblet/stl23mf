@@ -1,44 +1,118 @@
 use stl23mf::models::mesh::{Mesh, Triangle, Vertex};
+use stl23mf::repair::topological::repair_holes;
 
 pub fn create_broken_mesh() -> Mesh {
     let mut mesh = Mesh::new();
-    // A simple cube missing one triangle (a hole)
+    // A cube missing exactly one triangle (index 1, 6, 5 on the right face)
     mesh.vertices = vec![
-        Vertex { x: 0.0, y: 0.0, z: 0.0 }, // 0
-        Vertex { x: 1.0, y: 0.0, z: 0.0 }, // 1
-        Vertex { x: 1.0, y: 1.0, z: 0.0 }, // 2
-        Vertex { x: 0.0, y: 1.0, z: 0.0 }, // 3
-        Vertex { x: 0.0, y: 0.0, z: 1.0 }, // 4
-        Vertex { x: 1.0, y: 0.0, z: 1.0 }, // 5
-        Vertex { x: 1.0, y: 1.0, z: 1.0 }, // 2
-        Vertex { x: 0.0, y: 1.0, z: 1.0 }, // 3
+        Vertex {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        }, // 0
+        Vertex {
+            x: 1.0,
+            y: 0.0,
+            z: 0.0,
+        }, // 1
+        Vertex {
+            x: 1.0,
+            y: 1.0,
+            z: 0.0,
+        }, // 2
+        Vertex {
+            x: 0.0,
+            y: 1.0,
+            z: 0.0,
+        }, // 3
+        Vertex {
+            x: 0.0,
+            y: 0.0,
+            z: 1.0,
+        }, // 4
+        Vertex {
+            x: 1.0,
+            y: 0.0,
+            z: 1.0,
+        }, // 5
+        Vertex {
+            x: 1.0,
+            y: 1.0,
+            z: 1.0,
+        }, // 6
+        Vertex {
+            x: 0.0,
+            y: 1.0,
+            z: 1.0,
+        }, // 7
     ];
-    
-    // Bottom
-    mesh.triangles.push(Triangle { vertices: [0, 1, 2], normal: None });
-    mesh.triangles.push(Triangle { vertices: [0, 2, 3], normal: None });
-    // Top
-    mesh.triangles.push(Triangle { vertices: [4, 6, 5], normal: None });
-    mesh.triangles.push(Triangle { vertices: [4, 7, 6], normal: None });
-    // Front
-    mesh.triangles.push(Triangle { vertices: [0, 5, 1], normal: None });
-    // Missing: mesh.triangles.push(Triangle { vertices: [0, 4, 5], normal: None }); // HOLE
-    
+
+    // Bottom (2)
+    mesh.triangles.push(Triangle {
+        vertices: [0, 2, 1],
+        normal: None,
+    });
+    mesh.triangles.push(Triangle {
+        vertices: [0, 3, 2],
+        normal: None,
+    });
+    // Top (2)
+    mesh.triangles.push(Triangle {
+        vertices: [4, 5, 6],
+        normal: None,
+    });
+    mesh.triangles.push(Triangle {
+        vertices: [4, 6, 7],
+        normal: None,
+    });
+    // Front (2)
+    mesh.triangles.push(Triangle {
+        vertices: [0, 1, 5],
+        normal: None,
+    });
+    mesh.triangles.push(Triangle {
+        vertices: [0, 5, 4],
+        normal: None,
+    });
+    // Back (2)
+    mesh.triangles.push(Triangle {
+        vertices: [3, 6, 2],
+        normal: None,
+    });
+    mesh.triangles.push(Triangle {
+        vertices: [3, 7, 6],
+        normal: None,
+    });
+    // Left (2)
+    mesh.triangles.push(Triangle {
+        vertices: [0, 4, 7],
+        normal: None,
+    });
+    mesh.triangles.push(Triangle {
+        vertices: [0, 7, 3],
+        normal: None,
+    });
+    // Right (1) - missing [1, 6, 5]
+    mesh.triangles.push(Triangle {
+        vertices: [1, 2, 6],
+        normal: None,
+    });
+
     mesh
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use stl23mf::repair::topological::repair_holes;
 
     #[test]
     fn test_hole_filling() {
         let mesh = create_broken_mesh();
-        assert!(mesh.triangles.len() < 12); // A cube has 12 triangles
-        
+        assert_eq!(mesh.triangles.len(), 11);
+
         let repaired = repair_holes(mesh).expect("Repair failed");
-        // For a cube, it should now have 12 triangles
-        assert_eq!(repaired.triangles.len(), 12);
+        // Centroid repair adds 3 triangles for the 3-edge triangular hole.
+        // So total is 11 + 3 = 14 triangles.
+        assert_eq!(repaired.triangles.len(), 14);
     }
 }
