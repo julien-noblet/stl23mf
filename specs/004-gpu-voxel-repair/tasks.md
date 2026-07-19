@@ -1,0 +1,148 @@
+# Tasks: GPU-Accelerated Voxel Repair
+
+**Input**: Design documents from `/specs/004-gpu-voxel-repair/`
+
+**Prerequisites**: plan.md (required), spec.md (required), research.md, data-model.md, contracts/
+
+**Tests**: TDD is required by the project constitution. Test tasks are included and must be written first to fail before implementation.
+
+**Organization**: Tasks are grouped by user story to enable independent implementation and testing of each story.
+
+## Format: `[ID] [P?] [Story] Description`
+
+* **[P]**: Can run in parallel (different files, no dependencies)
+* **[Story]**: Which user story this task belongs to (e.g., US1, US2, US3)
+* Exact file paths are included in descriptions.
+
+---
+
+## Phase 1: Setup (Shared Infrastructure)
+
+**Purpose**: Project initialization and basic structure.
+
+* [ ] T001 Add `cudarc` and `wgpu` dependencies to `Cargo.toml`
+* [ ] T002 [P] Add GpuOutOfMemory and GpuInitFailed variants to error enum in `src/lib/error.rs`
+
+---
+
+## Phase 2: Foundational (Blocking Prerequisites)
+
+**Purpose**: Core configuration and structs that must be complete before any user story can be implemented.
+
+* [ ] T003 Define `GpuBackend` and `GpuConfig` structs in `src/lib/repair/mod.rs`
+* [ ] T004 Create `gpu.rs` module stub with initialization and placeholder function signatures in `src/lib/repair/gpu.rs`
+* [ ] T005 [P] Expose `--gpu` and `--gpu-backend` options using clap in `src/cli/main.rs`
+* [ ] T006 Propagate GPU configuration from main CLI to the repair runner in `src/cli/runner.rs` and `src/lib/repair/engine.rs`
+
+---
+
+## Phase 3: User Story 1 - GPU-Accelerated Voxel Repair (Priority: P1) 🎯 MVP
+
+**Goal**: Execute voxelization and remeshing on the GPU via CUDA (primary) or Vulkan/WebGPU (alternative) and output a clean manifold mesh.
+
+**Independent Test**: Run `cargo run --release -- --gpu input.stl output.3mf` on a CUDA-enabled machine and verify that GPU is used and output has 0 open edges.
+
+### Tests for User Story 1 (TDD)
+* [ ] T007 [P] [US1] Create unit tests for GPU config parsing and backend selection in `tests/unit/test_gpu_config.rs`
+* [ ] T008 [P] [US1] Create integration test mocking GPU execution and validating successful output in `tests/integration/test_gpu_remesh.rs`
+
+### Implementation for User Story 1
+* [ ] T009 [P] [US1] Implement CUDA compute kernel for voxelization in `src/lib/repair/gpu/cuda_kernels.cu`
+* [ ] T010 [P] [US1] Implement Vulkan/WebGPU compute shader in WGSL in `src/lib/repair/gpu/vulkan_kernels.wgsl`
+* [ ] T011 [US1] Implement GPU buffer allocation, mesh uploading, and memory management in `src/lib/repair/gpu.rs`
+* [ ] T012 [US1] Implement Marching Cubes / manifold mesh reconstruction in `src/lib/repair/gpu.rs`
+* [ ] T013 [US1] Integrate GPU execution manager into main voxel remeshing pipeline in `src/lib/repair/voxel.rs`
+* [ ] T014 [US1] Implement immediate termination on VRAM OOM error detection in `src/lib/repair/gpu.rs`
+
+---
+
+## Phase 4: User Story 2 - Graceful CPU Fallback on Missing GPU or Driver (Priority: P2)
+
+**Goal**: Warn and fall back to CPU remeshing if hardware/driver is missing or CUDA init fails.
+
+**Independent Test**: Disable Nvidia driver load (`LD_LIBRARY_PATH=/nonexistent`) and run with `--gpu`; check `stderr` for warning and verify CPU repair completes successfully.
+
+### Tests for User Story 2 (TDD)
+* [ ] T015 [P] [US2] Create integration test verifying CPU fallback triggers when GPU context initialization fails in `tests/integration/test_fallback.rs`
+
+### Implementation for User Story 2
+* [ ] T016 [US2] Implement GPU initialization checks and dynamic driver loading safety in `src/lib/repair/gpu.rs`
+* [ ] T017 [US2] Implement fallback warning emission to `stderr` and route execution to CPU remeshing in `src/lib/repair/voxel.rs`
+
+---
+
+## Phase 5: User Story 3 - Visual Progress and Performance Metrics (Priority: P3)
+
+**Goal**: Update the progress bar to show GPU utilization and log performance duration.
+
+**Independent Test**: Run repair with `--gpu` on TTY and check that progress bar displays `Voxel Remeshing [GPU]...` and final execution summary logs the processing duration.
+
+### Tests for User Story 3 (TDD)
+* [ ] T018 [P] [US3] Create integration test verifying progress callbacks emit correct stage information during GPU remeshing in `tests/integration/test_gpu_progress.rs`
+
+### Implementation for User Story 3
+* [ ] T019 [US3] Update progress callback updates to specify GPU execution stage in `src/lib/repair/voxel.rs`
+* [ ] T020 [US3] Add duration timers to GPU execution phase and log telemetry in `src/cli/runner.rs`
+
+---
+
+## Phase 6: Polish & Cross-Cutting Concerns
+
+**Purpose**: Verification, documentation, and cleanup.
+
+* [ ] T021 Document `--gpu` and `--gpu-backend` options in `src/cli/main.rs` help messages
+* [ ] T022 Clean up GPU memory handles and test dynamic libraries unloading in `src/lib/repair/gpu.rs`
+* [ ] T023 Run validation scenarios in `specs/004-gpu-voxel-repair/quickstart.md` and verify all tests pass
+
+---
+
+## Dependencies & Execution Order
+
+### Phase Dependencies
+
+* **Setup (Phase 1)**: No dependencies - can start immediately.
+* **Foundational (Phase 2)**: Depends on Setup completion - BLOCKS all user stories.
+* **User Stories (Phases 3+)**: All depend on Foundational phase completion.
+  * User Story 1 (P1) is the MVP and must be completed first to provide the core GPU feature.
+  * User Story 2 (P2) depends on User Story 1 components (GPU initialization checks).
+  * User Story 3 (P3) depends on User Story 1 progress integration.
+* **Polish (Phase 6)**: Depends on all user stories being complete.
+
+### Parallel Opportunities
+
+* Setup tasks T001 and T002 can run in parallel.
+* Foundational tasks T005 and T006 can run in parallel once T003/T004 are ready.
+* TDD test tasks T007 and T008 can be written in parallel at the start of Phase 3.
+* Shader/kernel implementation tasks T009 and T010 can be done in parallel.
+* Fallback integration tests (T015) can be created in parallel with Phase 3 implementation.
+
+---
+
+## Parallel Example: User Story 1
+
+```bash
+# Developer A: Implement CUDA compute kernels
+Task: "Implement CUDA compute kernel for voxelization in src/lib/repair/gpu/cuda_kernels.cu"
+
+# Developer B: Implement Vulkan/WebGPU compute shaders
+Task: "Implement Vulkan/WebGPU compute shader in WGSL in src/lib/repair/gpu/vulkan_kernels.wgsl"
+```
+
+---
+
+## Implementation Strategy
+
+### MVP First (User Story 1 Only)
+
+1. Complete Phase 1: Setup.
+2. Complete Phase 2: Foundational.
+3. Complete Phase 3: User Story 1 (MVP).
+4. **STOP and VALIDATE**: Test GPU remeshing on an Nvidia system to verify success.
+
+### Incremental Delivery
+
+1. Complete Setup + Foundational.
+2. Add User Story 1 → Test on CUDA system (MVP!).
+3. Add User Story 2 → Validate fallback logic on CPU-only system.
+4. Add User Story 3 → Verify progress bar outputs and duration logging.
+5. Complete Phase 6: Polish and run final quickstart validation.

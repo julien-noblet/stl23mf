@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CLI Options for GPU-Accelerated Voxel Repair",
+  "type": "object",
+  "properties": {
+    "--gpu": {
+      "type": "boolean",
+      "description": "Enable GPU-accelerated voxel repair. Automatically falls back to CPU if no GPU is available."
+    },
+    "--gpu-backend": {
+      "type": "string",
+      "enum": ["cuda", "vulkan", "auto"],
+      "default": "auto",
+      "description": "Specify the GPU backend to use."
+    }
+  },
+  "required": []
+}

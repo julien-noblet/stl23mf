@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "API Structures for GPU-Accelerated Voxel Repair",
+  "type": "object",
+  "definitions": {
+    "GpuBackend": {
+      "type": "string",
+      "enum": ["CUDA", "Vulkan", "Auto"]
+    },
+    "RepairConfig": {
+      "type": "object",
+      "properties": {
+        "use_gpu": {
+          "type": "boolean",
+          "default": false
+        },
+        "gpu_backend": {
+          "$ref": "#/definitions/GpuBackend",
+          "default": "Auto"
+        },
+        "voxel_resolution": {
+          "type": ["number", "null"]
+        }
+      },
+      "required": ["use_gpu", "gpu_backend"]
+    }
+  }
+}
