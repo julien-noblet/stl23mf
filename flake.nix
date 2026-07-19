@@ -19,10 +19,16 @@
             rustfmt
             clippy
             rust-analyzer
+            uv
+            (writeShellScriptBin "stl23mf" ''
+              exec cargo run -- "$@"
+            '')
           ];
 
           shellHook = ''
             echo "Entering the stl23mf Rust development shell..."
+            # install specify-cli
+            uv tool install specify-cli
           '';
         };
       });

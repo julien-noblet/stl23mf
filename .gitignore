@@ -13,6 +13,7 @@ Thumbs.db
 *.swp
 .vscode/
 .direnv/
+.specify/integrations/.cache
 
 
 # Added by cargo
