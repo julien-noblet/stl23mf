@@ -23,12 +23,16 @@
             (writeShellScriptBin "stl23mf" ''
               exec cargo run -- "$@"
             '')
+            (writeShellScriptBin "specify" ''
+              exec uvx --from specify-cli specify "$@"
+            '')
+            (writeShellScriptBin "specify-cli" ''
+              exec specify "$@"
+            '')
           ];
 
           shellHook = ''
             echo "Entering the stl23mf Rust development shell..."
-            # install specify-cli
-            uv tool install specify-cli
           '';
         };
       });

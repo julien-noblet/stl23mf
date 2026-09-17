@@ -75,15 +75,18 @@ specs/004-gpu-voxel-repair/
 ```text
 src/
 ├── cli/
-│   ├── main.rs          # CLI argument parsing (--gpu)
+│   ├── main.rs          # CLI argument parsing (--gpu, --gpu-backend)
 │   └── runner.rs        # Run CLI with GPU config
 ├── lib/
 │   ├── error.rs         # Stl23mfError enum adding GpuOutOfMemory
 │   ├── repair/
-│   │   ├── mod.rs       # RepairConfig adding use_gpu
+│   │   ├── mod.rs       # RepairConfig embedding GpuConfig (use_gpu, backend)
 │   │   ├── engine.rs    # Repair engine executing GPU remesh
 │   │   ├── voxel.rs     # Voxel remesh orchestrator using GPU module
-│   │   └── gpu.rs       # New module for GPU initialization, kernels, fallback
+│   │   ├── gpu.rs       # New module for GPU initialization, memory, fallback
+│   │   └── gpu/
+│   │       ├── cuda_kernels.ptx    # Pre-compiled PTX compute kernel
+│   │       └── vulkan_kernels.wgsl # WGSL compute shader
 ```
 
 **Structure Decision**: Option 1: Single project. All source code is organized within the existing Rust workspace under `src/cli/` and `src/lib/`.

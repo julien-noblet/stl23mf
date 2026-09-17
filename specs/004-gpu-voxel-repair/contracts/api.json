@@ -5,24 +5,37 @@
   "definitions": {
     "GpuBackend": {
       "type": "string",
-      "enum": ["CUDA", "Vulkan", "Auto"]
+      "enum": ["Cuda", "Vulkan", "Auto"]
     },
-    "RepairConfig": {
+    "GpuConfig": {
       "type": "object",
       "properties": {
         "use_gpu": {
           "type": "boolean",
           "default": false
         },
-        "gpu_backend": {
+        "backend": {
           "$ref": "#/definitions/GpuBackend",
           "default": "Auto"
+        },
+        "vram_limit": {
+          "type": ["integer", "null"],
+          "default": null
+        }
+      },
+      "required": ["use_gpu", "backend"]
+    },
+    "RepairConfig": {
+      "type": "object",
+      "properties": {
+        "gpu": {
+          "$ref": "#/definitions/GpuConfig"
         },
         "voxel_resolution": {
           "type": ["number", "null"]
         }
       },
-      "required": ["use_gpu", "gpu_backend"]
+      "required": ["gpu"]
     }
   }
 }

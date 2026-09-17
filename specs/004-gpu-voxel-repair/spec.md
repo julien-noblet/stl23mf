@@ -57,20 +57,21 @@ As an engineer optimizing automated 3D printing pipelines, I want to see explici
 
 ### Edge Cases
 
-- **Extreme Mesh Sizes**: If the mesh is too large for GPU VRAM, the system must not cause a driver-level hard crash. It must detect this and terminate immediately with a clean VRAM Out-of-Memory error.
+- **Extreme Mesh Sizes**: Handled per FR-004: detect VRAM exhaustion and terminate cleanly without driver crash.
 - **Empty or Trivial Meshes**: If the input mesh has 0 triangles or vertices, the GPU option must bypass GPU initialization entirely and return immediately with success.
 
 ## Requirements *(mandatory)*
 
 ### Functional Requirements
 
-- **FR-001**: The system MUST expose a `--gpu` command-line option in the CLI to allow enabling GPU acceleration for voxel repair.
+- **FR-001**: The system MUST expose `--gpu` and `--gpu-backend` (`cuda`, `vulkan`, `auto`) command-line options in the CLI to allow enabling GPU acceleration and selecting the backend for voxel repair.
 - **FR-002**: The system MUST expose a corresponding API configuration to allow enabling/disabling GPU acceleration programmatically.
 - **FR-003**: If `--gpu` is specified and a compatible GPU is available, the system MUST execute the voxelization and remeshing operations on the GPU.
 - **FR-004**: System MUST handle GPU Out-of-Memory (VRAM) conditions by terminating execution immediately and reporting a VRAM Out-of-Memory error.
 - **FR-005**: System MUST target Nvidia GPU hardware specifically, using the CUDA Runtime as the primary runtime and Vulkan/WebGPU as a cross-platform alternative.
 - **FR-006**: If `--gpu` is specified but no compatible GPU is detected at runtime, the system MUST output a warning to `stderr` and fallback to CPU-based voxel repair.
 - **FR-007**: The GPU remeshing implementation MUST produce topological repairs (closed boundaries, no holes, correct normals) consistent with the CPU remeshing.
+- **FR-008**: The system MUST display visual progress indicating the GPU execution phase in interactive mode, and report elapsed GPU execution time in milliseconds or seconds upon completion.
 
 ### Key Entities *(include if feature involves data)*
 
