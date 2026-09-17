@@ -122,6 +122,8 @@ impl RepairEngine {
                 adaptive_resolution,
                 self.low_memory,
                 self.max_ram_bytes,
+                self.config.use_gpu,
+                &self.config.gpu_backend,
                 progress_callback.clone(),
             )?;
             let open_after_voxel = count_open_edges(&mesh);

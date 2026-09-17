@@ -31,7 +31,18 @@ anyhow = "1.0"
 thiserror = "1.0"
 indicatif = "0.17"
 walkdir = "2.4"
+wgpu = { version = "24", optional = true }
+futures-lite = { version = "2", optional = true }
+cudarc = { version = "0.19", features = ["cuda-12000"], optional = true }
+
+[features]
+default = ["gpu"]
+gpu = ["dep:wgpu", "dep:futures-lite", "dep:cudarc"]
 
 [dev-dependencies]
 proptest = "1.4"
 tempfile = "3.8"
+
+[[bench]]
+name = "gpu_remesh_bench"
+harness = false

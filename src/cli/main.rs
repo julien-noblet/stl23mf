@@ -57,6 +57,14 @@ struct Args {
     /// Selective repair types to run (comma-separated list)
     #[arg(long = "repair-only")]
     repair_only: Option<String>,
+
+    /// Enable GPU-accelerated voxel repair. Automatically falls back to CPU if no GPU is available.
+    #[arg(long)]
+    gpu: bool,
+
+    /// Specify the GPU backend to use (cuda, vulkan, auto)
+    #[arg(long = "gpu-backend", default_value = "auto")]
+    gpu_backend: stl23mf::repair::GpuBackend,
 }
 
 fn run(args: &Args) -> anyhow::Result<()> {
@@ -135,6 +143,14 @@ fn run(args: &Args) -> anyhow::Result<()> {
             }
         }
     }
+
+    config.use_gpu = args.gpu;
+    config.gpu_backend = args.gpu_backend;
+    config.gpu = Some(stl23mf::repair::GpuConfig {
+        use_gpu: args.gpu,
+        backend: args.gpu_backend,
+        vram_limit: None,
+    });
 
     let files = discovery::discover_files(&input_root, args.recursive);
     if args.log_format != "json" {

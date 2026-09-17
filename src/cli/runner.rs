@@ -99,7 +99,28 @@ pub fn run_batch(
             None
         };
 
+        let start_time = std::time::Instant::now();
         convert_stl_to_3mf(&input_file, &output_file, engine, progress_callback)?;
+        let duration = start_time.elapsed();
+
+        if engine.config.use_gpu {
+            if is_json {
+                stl23mf::logging::json::log_json(
+                    "gpu_execution_summary",
+                    serde_json::json!({
+                        "file": input_file.file_name().unwrap_or_default().to_string_lossy(),
+                        "duration_ms": duration.as_millis(),
+                        "backend": format!("{:?}", engine.config.gpu_backend),
+                    }),
+                );
+            } else {
+                eprintln!(
+                    "GPU execution completed in {:.2}s ({:?}).",
+                    duration.as_secs_f64(),
+                    engine.config.gpu_backend
+                );
+            }
+        }
 
         if let Some(ref bar) = pb {
             bar.inc(1);

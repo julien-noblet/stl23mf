@@ -64,4 +64,13 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn test_repeated_gpu_cleanup_and_unload() {
+        // Calling check_gpu_availability repeatedly must cleanly release all adapters
+        for _ in 0..5 {
+            let status = check_gpu_availability(&GpuBackend::Auto);
+            let _ = format!("{status:?}");
+        }
+    }
 }

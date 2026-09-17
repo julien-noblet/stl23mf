@@ -24,7 +24,15 @@ fn test_global_progress_reporting() {
         events_clone.lock().unwrap().push(progress);
     });
 
-    let _repaired = repair_voxel_with_mode(mesh, Some(1.0), false, None, Some(callback)).unwrap();
+    let _repaired = repair_voxel_with_mode(
+        mesh,
+        Some(1.0),
+        false,
+        None,
+        false,
+        &stl23mf::repair::GpuBackend::Auto,
+        Some(callback),
+    ).unwrap();
 
     let guard = events.lock().unwrap();
     assert!(!guard.is_empty(), "Callback should be called");

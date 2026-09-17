@@ -2,11 +2,41 @@ pub mod engine;
 pub mod topological;
 pub mod voxel;
 pub mod progress;
+pub mod gpu;
 
 use crate::diagnostics::analyze_mesh;
 use crate::error::{Result, Stl23mfError};
 use crate::models::mesh::Mesh;
 use std::collections::HashSet;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default, clap::ValueEnum)]
+#[serde(rename_all = "PascalCase")]
+pub enum GpuBackend {
+    #[value(name = "cuda")]
+    Cuda,
+    #[value(name = "vulkan")]
+    Vulkan,
+    #[default]
+    #[value(name = "auto")]
+    Auto,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GpuConfig {
+    pub use_gpu: bool,
+    pub backend: GpuBackend,
+    pub vram_limit: Option<u64>,
+}
+
+impl Default for GpuConfig {
+    fn default() -> Self {
+        Self {
+            use_gpu: false,
+            backend: GpuBackend::Auto,
+            vram_limit: None,
+        }
+    }
+}
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct RepairConfig {
@@ -22,6 +52,9 @@ pub struct RepairConfig {
     pub low_memory: bool,
     pub max_ram_bytes: Option<u64>,
     pub voxel_resolution: Option<f32>,
+    pub use_gpu: bool,
+    pub gpu_backend: GpuBackend,
+    pub gpu: Option<GpuConfig>,
 }
 
 impl Default for RepairConfig {
@@ -39,6 +72,9 @@ impl Default for RepairConfig {
             low_memory: false,
             max_ram_bytes: None,
             voxel_resolution: None,
+            use_gpu: false,
+            gpu_backend: GpuBackend::Auto,
+            gpu: Some(GpuConfig::default()),
         }
     }
 }
@@ -178,6 +214,8 @@ pub fn repair_selective(
                 config.voxel_resolution,
                 config.low_memory,
                 config.max_ram_bytes,
+                config.use_gpu,
+                &config.gpu_backend,
                 progress_callback.clone(),
             ) {
                 Ok(voxel_repaired) => {

@@ -25,7 +25,7 @@ pub struct MemoryProfile {
 }
 
 pub fn repair_voxel(mesh: Mesh, resolution: Option<f32>) -> Result<Mesh> {
-    repair_voxel_with_mode(mesh, resolution, false, None, None)
+    repair_voxel_with_mode(mesh, resolution, false, None, false, &crate::repair::GpuBackend::Auto, None)
 }
 
 pub fn repair_voxel_with_mode(
@@ -33,6 +33,8 @@ pub fn repair_voxel_with_mode(
     resolution: Option<f32>,
     low_memory: bool,
     max_ram_bytes: Option<u64>,
+    use_gpu: bool,
+    backend: &crate::repair::GpuBackend,
     progress_callback: Option<ProgressCallback>,
 ) -> Result<Mesh> {
     if mesh.vertices.is_empty() || mesh.triangles.is_empty() {
@@ -57,6 +59,35 @@ pub fn repair_voxel_with_mode(
         voxel_size,
         estimated_grid / (1024 * 1024)
     );
+
+    if use_gpu {
+        match crate::repair::gpu::repair_voxel_gpu(mesh.clone(), voxel_size, backend, progress_callback.as_ref()) {
+            Ok(Some(gpu_mesh)) => {
+                let open_edges = count_open_edges(&gpu_mesh);
+                if open_edges > 0 {
+                    if let Some(ref cb) = progress_callback {
+                        cb(VoxelProgress {
+                            stage: "Boundary Hole Filling".to_string(),
+                            current_chunk: None,
+                            total_chunks: None,
+                            progress: 0.9,
+                        });
+                    }
+                    return repair_holes(gpu_mesh);
+                }
+                return Ok(gpu_mesh);
+            }
+            Ok(None) => {
+                eprintln!(
+                    "Warning: GPU acceleration not available (CUDA/GPU initialization failed); falling back to CPU voxel repair."
+                );
+                log::warn!("GPU acceleration not available; falling back to CPU voxel repair.");
+            }
+            Err(e) => {
+                return Err(e);
+            }
+        }
+    }
 
     if let Some(ref cb) = progress_callback {
         cb(VoxelProgress {

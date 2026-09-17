@@ -20,8 +20,8 @@
 
 **Purpose**: Project initialization and basic structure.
 
-* [ ] T001 Add `cudarc` and `wgpu` dependencies to `Cargo.toml`
-* [ ] T002 [P] Add GpuOutOfMemory and GpuInitFailed variants to error enum in `src/lib/error.rs`
+* [X] T001 Add `cudarc` and `wgpu` dependencies to `Cargo.toml`
+* [X] T002 [P] Add GpuOutOfMemory and GpuInitFailed variants to error enum in `src/lib/error.rs`
 
 ---
 
@@ -29,11 +29,11 @@
 
 **Purpose**: Core configuration, structs, and TDD tests that must be complete before any user story can be implemented.
 
-* [ ] T003 Define `GpuBackend` and `GpuConfig` structs in `src/lib/repair/mod.rs`
-* [ ] T004 Create `gpu.rs` module stub with initialization and placeholder function signatures in `src/lib/repair/gpu.rs`
-* [ ] T005 [P] Create unit tests for GPU config parsing and backend selection in `tests/unit/test_gpu_config.rs` (TDD: must fail before T006/T007)
-* [ ] T006 [P] Expose `--gpu` and `--gpu-backend` options using clap in `src/cli/main.rs`
-* [ ] T007 Propagate GPU configuration from main CLI to the repair runner in `src/cli/runner.rs` and `src/lib/repair/engine.rs`
+* [X] T003 Define `GpuBackend` and `GpuConfig` structs in `src/lib/repair/mod.rs`
+* [X] T004 Create `gpu.rs` module stub with initialization and placeholder function signatures in `src/lib/repair/gpu.rs`
+* [X] T005 [P] Create unit tests for GPU config parsing and backend selection in `tests/unit/test_gpu_config.rs` (TDD: must fail before T006/T007)
+* [X] T006 [P] Expose `--gpu` and `--gpu-backend` options using clap in `src/cli/main.rs`
+* [X] T007 Propagate GPU configuration from main CLI to the repair runner in `src/cli/runner.rs` and `src/lib/repair/engine.rs`
 
 ---
 
@@ -44,17 +44,17 @@
 **Independent Test**: Run `cargo run --release -- --gpu input.stl output.3mf` on a CUDA-enabled machine and verify that GPU is used and output has 0 open edges.
 
 ### Tests for User Story 1 (TDD)
-* [ ] T008 [P] [US1] Create integration test mocking GPU execution and validating successful output in `tests/integration/test_gpu_remesh.rs`
-* [ ] T009 [P] [US1] Create unit test verifying 0-triangle / 0-vertex input mesh bypasses GPU in `tests/unit/test_gpu_empty_mesh.rs`
+* [X] T008 [P] [US1] Create integration test mocking GPU execution and validating successful output in `tests/integration/test_gpu_remesh.rs`
+* [X] T009 [P] [US1] Create unit test verifying 0-triangle / 0-vertex input mesh bypasses GPU in `tests/unit/test_gpu_empty_mesh.rs`
 
 ### Implementation for User Story 1
-* [ ] T010 [P] [US1] Implement CUDA compute kernel / PTX bundle for voxelization in `src/lib/repair/gpu/cuda_kernels.ptx`
-* [ ] T011 [P] [US1] Implement Vulkan/WebGPU compute shader in WGSL in `src/lib/repair/gpu/vulkan_kernels.wgsl`
-* [ ] T012 [US1] Implement 0-triangle / empty mesh bypass guard in `src/lib/repair/gpu.rs`
-* [ ] T013 [US1] Implement GPU buffer allocation, mesh uploading, and memory management in `src/lib/repair/gpu.rs`
-* [ ] T014 [US1] Implement Marching Cubes / manifold mesh reconstruction in `src/lib/repair/gpu.rs`
-* [ ] T015 [US1] Integrate GPU execution manager into main voxel remeshing pipeline in `src/lib/repair/voxel.rs`
-* [ ] T016 [US1] Implement immediate termination on VRAM OOM error detection in `src/lib/repair/gpu.rs`
+* [X] T010 [P] [US1] Implement CUDA compute kernel / PTX bundle for voxelization in `src/lib/repair/gpu/cuda_kernels.ptx`
+* [X] T011 [P] [US1] Implement Vulkan/WebGPU compute shader in WGSL in `src/lib/repair/gpu/vulkan_kernels.wgsl`
+* [X] T012 [US1] Implement 0-triangle / empty mesh bypass guard in `src/lib/repair/gpu.rs`
+* [X] T013 [US1] Implement GPU buffer allocation, mesh uploading, and memory management in `src/lib/repair/gpu.rs`
+* [X] T014 [US1] Implement Marching Cubes / manifold mesh reconstruction in `src/lib/repair/gpu.rs`
+* [X] T015 [US1] Integrate GPU execution manager into main voxel remeshing pipeline in `src/lib/repair/voxel.rs`
+* [X] T016 [US1] Implement immediate termination on VRAM OOM error detection in `src/lib/repair/gpu.rs`
 
 ---
 
@@ -65,11 +65,11 @@
 **Independent Test**: Disable Nvidia driver load (`LD_LIBRARY_PATH=/nonexistent`) and run with `--gpu`; check `stderr` for warning and verify CPU repair completes successfully.
 
 ### Tests for User Story 2 (TDD)
-* [ ] T017 [P] [US2] Create integration test verifying CPU fallback triggers when GPU context initialization fails in `tests/integration/test_fallback.rs`
+* [X] T017 [P] [US2] Create integration test verifying CPU fallback triggers when GPU context initialization fails in `tests/integration/test_fallback.rs`
 
 ### Implementation for User Story 2
-* [ ] T018 [US2] Implement GPU initialization checks and dynamic driver loading safety in `src/lib/repair/gpu.rs`
-* [ ] T019 [US2] Implement fallback warning emission to `stderr` and route execution to CPU remeshing in `src/lib/repair/voxel.rs`
+* [X] T018 [US2] Implement GPU initialization checks and dynamic driver loading safety in `src/lib/repair/gpu.rs`
+* [X] T019 [US2] Implement fallback warning emission to `stderr` and route execution to CPU remeshing in `src/lib/repair/voxel.rs`
 
 ---
 
@@ -80,11 +80,11 @@
 **Independent Test**: Run repair with `--gpu` on TTY and check that progress bar displays `Voxel Remeshing [GPU]...` and final execution summary logs the processing duration.
 
 ### Tests for User Story 3 (TDD)
-* [ ] T020 [P] [US3] Create integration test verifying progress callbacks emit correct stage information during GPU remeshing in `tests/integration/test_gpu_progress.rs`
+* [X] T020 [P] [US3] Create integration test verifying progress callbacks emit correct stage information during GPU remeshing in `tests/integration/test_gpu_progress.rs`
 
 ### Implementation for User Story 3
-* [ ] T021 [US3] Update progress callback updates to specify GPU execution stage in `src/lib/repair/voxel.rs`
-* [ ] T022 [US3] Add duration timers to GPU execution phase and log telemetry in `src/cli/runner.rs`
+* [X] T021 [US3] Update progress callback updates to specify GPU execution stage in `src/lib/repair/voxel.rs`
+* [X] T022 [US3] Add duration timers to GPU execution phase and log telemetry in `src/cli/runner.rs`
 
 ---
 
@@ -92,10 +92,10 @@
 
 **Purpose**: Verification, documentation, and cleanup.
 
-* [ ] T023 Document `--gpu` and `--gpu-backend` options in `src/cli/main.rs` help messages
-* [ ] T024 Clean up GPU memory handles and test dynamic libraries unloading in `src/lib/repair/gpu.rs`
-* [ ] T025 Implement benchmark comparing CPU vs GPU remeshing duration on >500k triangle mesh to validate SC-001 (>=30% speedup) in `benches/gpu_remesh_bench.rs`
-* [ ] T026 Run validation scenarios in `specs/004-gpu-voxel-repair/quickstart.md` and verify all tests pass
+* [X] T023 Document `--gpu` and `--gpu-backend` options in `src/cli/main.rs` help messages
+* [X] T024 Clean up GPU memory handles and test dynamic libraries unloading in `src/lib/repair/gpu.rs`
+* [X] T025 Implement benchmark comparing CPU vs GPU remeshing duration on >500k triangle mesh to validate SC-001 (>=30% speedup) in `benches/gpu_remesh_bench.rs`
+* [X] T026 Run validation scenarios in `specs/004-gpu-voxel-repair/quickstart.md` and verify all tests pass
 
 ---
 

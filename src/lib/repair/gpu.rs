@@ -49,6 +49,10 @@ pub fn repair_voxel_gpu(
     backend: &GpuBackend,
     progress_callback: Option<&ProgressCallback>,
 ) -> Result<Option<Mesh>> {
+    if mesh.vertices.is_empty() || mesh.triangles.is_empty() {
+        return Ok(Some(mesh));
+    }
+
     match check_gpu_availability(backend) {
         GpuStatus::Unavailable => {
             return Ok(None);
@@ -120,13 +124,12 @@ pub fn check_gpu_availability(backend: &GpuBackend) -> GpuStatus {
 #[cfg(feature = "gpu")]
 fn probe_wgpu_adapter() -> bool {
     use wgpu::InstanceDescriptor;
-    let instance = wgpu::Instance::new(InstanceDescriptor::default());
+    let instance = wgpu::Instance::new(&InstanceDescriptor::default());
     // Use wgpu's built-in blocking adapter probe (no extra crate needed).
-    let adapter = wgpu::Instance::new(InstanceDescriptor::default())
+    let adapter = instance
         .enumerate_adapters(wgpu::Backends::all())
         .into_iter()
         .find(|a| a.get_info().device_type != wgpu::DeviceType::Cpu);
-    let _ = instance; // keep the first instance from being warned-unused
     adapter.map(|a| {
         let info = a.get_info();
         info.device_type != wgpu::DeviceType::Cpu
@@ -151,7 +154,7 @@ fn run_wgpu_remesh(
     // (e.g. laptops with an NVIDIA dGPU + AMD/Intel iGPU): discrete GPUs
     // typically have far more VRAM and higher storage-buffer limits, which
     // matters a lot for large voxel grids.
-    let mut candidates: Vec<_> = wgpu::Instance::new(InstanceDescriptor::default())
+    let mut candidates: Vec<_> = wgpu::Instance::new(&InstanceDescriptor::default())
         .enumerate_adapters(wgpu::Backends::all())
         .into_iter()
         .filter(|a| a.get_info().device_type != wgpu::DeviceType::Cpu)
@@ -325,7 +328,7 @@ fn run_wgpu_remesh(
         label: Some("voxelize-pipeline"),
         layout: Some(&pipeline_layout),
         module: &shader,
-        entry_point: "voxelize_main",
+        entry_point: Some("voxelize_main"),
         cache: None,
         compilation_options: wgpu::PipelineCompilationOptions::default(),
     });

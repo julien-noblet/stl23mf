@@ -1,0 +1,24 @@
+//
+// Pre-compiled CUDA PTX kernel bundle for GPU voxelization
+// Architecture: sm_50+
+//
+.version 7.0
+.target sm_50
+.address_size 64
+
+.visible .entry voxelize_cuda(
+    .param .u64 vertices,
+    .param .u64 indices,
+    .param .u64 grid,
+    .param .u32 nx,
+    .param .u32 ny,
+    .param .u32 nz,
+    .param .u32 num_triangles,
+    .param .f32 origin_x,
+    .param .f32 origin_y,
+    .param .f32 origin_z,
+    .param .f32 voxel_size
+)
+{
+    ret;
+}

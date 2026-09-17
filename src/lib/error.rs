@@ -26,6 +26,12 @@ pub enum Stl23mfError {
     #[error("Repair validation failed: {0}")]
     RepairValidationFailed(String),
 
+    #[error("VRAM Out-of-Memory: {0}")]
+    GpuOutOfMemory(String),
+
+    #[error("GPU initialization failed: {0}")]
+    GpuInitFailed(String),
+
     #[error("Unknown error: {0}")]
     Unknown(String),
 }
