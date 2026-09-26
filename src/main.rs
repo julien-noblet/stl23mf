@@ -1,0 +1,112 @@
+use std::path::PathBuf;
+use std::process;
+
+use clap::Parser;
+use stl23mf::batch::{BatchProcessor, StdinPrompt};
+use stl23mf::io::{load_mesh, write_3mf_to_file};
+use stl23mf::{RepairLevel, RepairPipeline};
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "stl23mf",
+    about = "Convert STL files to 3MF format and repair 3D meshes",
+    version
+)]
+struct Cli {
+    /// Input STL or 3MF file or directory path
+    #[arg(value_name = "INPUT")]
+    input: PathBuf,
+
+    /// Output 3MF file or directory path (defaults to input path with .3mf extension)
+    #[arg(short, long, value_name = "OUTPUT")]
+    output: Option<PathBuf>,
+
+    /// Overwrite existing output files without prompting
+    #[arg(short, long)]
+    force: bool,
+
+    /// Repair level to apply: none, light
+    #[arg(short, long, default_value = "light", value_name = "LEVEL")]
+    repair: String,
+
+    /// Distance tolerance (epsilon) for vertex welding
+    #[arg(long, default_value_t = 1e-4, value_name = "EPSILON")]
+    weld_tolerance: f32,
+}
+
+fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
+    if !cli.input.exists() {
+        return Err(format!("Input file not found: {}", cli.input.display()).into());
+    }
+
+    let level: RepairLevel = cli.repair.parse()?;
+
+    // Directory batch processing mode
+    if cli.input.is_dir() {
+        println!("Scanning directory: {}", cli.input.display());
+        let processor = BatchProcessor::new(cli.input)
+            .with_output_dir(cli.output)
+            .with_repair(level, cli.weld_tolerance)
+            .with_force(cli.force);
+
+        let mut prompt = StdinPrompt;
+        let summary = processor.run(&mut prompt)?;
+        summary.print();
+
+        if summary.total_errors() > 0 {
+            return Err(format!(
+                "Batch processing completed with {} error(s)",
+                summary.total_errors()
+            )
+            .into());
+        }
+
+        return Ok(());
+    }
+
+    // Single file processing mode
+    let output_path = cli.output.unwrap_or_else(|| {
+        let mut p = cli.input.clone();
+        p.set_extension("3mf");
+        p
+    });
+
+    let mut mesh = load_mesh(&cli.input)?;
+
+    println!(
+        "Loaded mesh: {} vertices, {} triangles",
+        mesh.vertex_count(),
+        mesh.triangle_count()
+    );
+
+    if level != RepairLevel::None {
+        println!(
+            "Applying mesh repair (level: {:?}, weld tolerance: {})...",
+            level, cli.weld_tolerance
+        );
+        let pipeline = RepairPipeline::new(level).with_weld_tolerance(cli.weld_tolerance);
+        let report = pipeline.apply(&mut mesh);
+        println!(
+            "Repair report: welded {} vertices (final: {}), removed {} degenerate faces (final: {}), flipped {} normals",
+            report.vertices_welded,
+            report.final_vertices,
+            report.degenerate_faces_removed,
+            report.final_triangles,
+            report.normals_flipped
+        );
+    }
+
+    println!("Writing 3MF to: {}", output_path.display());
+    write_3mf_to_file(&output_path, &mesh)?;
+
+    println!("Operation completed successfully.");
+    Ok(())
+}
+
+fn main() {
+    let cli = Cli::parse();
+    if let Err(e) = run(cli) {
+        eprintln!("Error: {}", e);
+        process::exit(1);
+    }
+}

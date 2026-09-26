@@ -1,0 +1,27 @@
+[package]
+name = "stl23mf"
+version = "0.1.0"
+edition = "2021"
+authors = ["Julien Noblet <julien.noblet@gmail.com>"]
+description = "STL to 3MF conversion and mesh repair tool"
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "stl23mf"
+path = "src/lib.rs"
+
+[[bin]]
+name = "stl23mf"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+byteorder = "1.5"
+zip = { version = "2.2", default-features = false, features = ["deflate"] }
+quick-xml = "0.37"
+thiserror = "2.0"
+walkdir = "2.5"
+comfy-table = "7.1"
+
+[dev-dependencies]
+tempfile = "3"

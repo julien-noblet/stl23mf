@@ -1,0 +1,937 @@
+use std::path::PathBuf;
+
+/// Detected file type for an input entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileType {
+    Stl,
+    ThreeMf,
+    Other(String),
+}
+
+impl std::fmt::Display for FileType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            FileType::Stl => write!(f, "STL"),
+            FileType::ThreeMf => write!(f, "3MF"),
+            FileType::Other(ext) if ext.is_empty() => write!(f, "Unknown"),
+            FileType::Other(ext) => write!(f, "{}", ext.to_uppercase()),
+        }
+    }
+}
+
+/// Action taken on a file during batch processing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BatchAction {
+    Converted,
+    Repaired,
+    Copied,
+    Skipped,
+    Failed,
+}
+
+impl std::fmt::Display for BatchAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            BatchAction::Converted => write!(f, "Converted"),
+            BatchAction::Repaired => write!(f, "Repaired"),
+            BatchAction::Copied => write!(f, "Copied"),
+            BatchAction::Skipped => write!(f, "Skipped"),
+            BatchAction::Failed => write!(f, "Failed"),
+        }
+    }
+}
+
+/// Outcome status of an item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BatchStatus {
+    Success,
+    Skipped,
+    Error(String),
+}
+
+/// Report entry for an individual item in a batch operation.
+#[derive(Debug, Clone)]
+pub struct BatchItemReport {
+    pub relative_path: PathBuf,
+    pub file_type: FileType,
+    pub action: BatchAction,
+    pub status: BatchStatus,
+    pub source_size: Option<u64>,
+    pub target_size: Option<u64>,
+    pub details: String,
+}
+
+impl BatchItemReport {
+    pub fn new(
+        relative_path: PathBuf,
+        file_type: FileType,
+        action: BatchAction,
+        status: BatchStatus,
+    ) -> Self {
+        Self {
+            relative_path,
+            file_type,
+            action,
+            status,
+            source_size: None,
+            target_size: None,
+            details: String::new(),
+        }
+    }
+}
+
+/// Aggregated summary of batch execution.
+#[derive(Debug, Default, Clone)]
+pub struct BatchSummary {
+    pub items: Vec<BatchItemReport>,
+}
+
+impl BatchSummary {
+    pub fn new() -> Self {
+        Self { items: Vec::new() }
+    }
+
+    pub fn add(&mut self, item: BatchItemReport) {
+        self.items.push(item);
+    }
+
+    pub fn total_files(&self) -> usize {
+        self.items.len()
+    }
+
+    pub fn total_success(&self) -> usize {
+        self.items
+            .iter()
+            .filter(|i| matches!(i.status, BatchStatus::Success))
+            .count()
+    }
+
+    pub fn total_copied(&self) -> usize {
+        self.items
+            .iter()
+            .filter(|i| i.action == BatchAction::Copied)
+            .count()
+    }
+
+    pub fn total_skipped(&self) -> usize {
+        self.items
+            .iter()
+            .filter(|i| i.action == BatchAction::Skipped)
+            .count()
+    }
+
+    pub fn total_errors(&self) -> usize {
+        self.items
+            .iter()
+            .filter(|i| matches!(i.status, BatchStatus::Error(_)))
+            .count()
+    }
+
+    /// Renders a formatted terminal table of all processed items using `comfy-table`.
+    pub fn render_table(&self) -> String {
+        use comfy_table::{Cell, Color, Table};
+
+        let mut table = Table::new();
+        table.set_header(vec![
+            Cell::new("File").fg(Color::Cyan),
+            Cell::new("Type").fg(Color::Cyan),
+            Cell::new("Action").fg(Color::Cyan),
+            Cell::new("Size").fg(Color::Cyan),
+            Cell::new("Details").fg(Color::Cyan),
+        ]);
+
+        for item in &self.items {
+            let action_cell = match item.action {
+                BatchAction::Converted => Cell::new("Converted").fg(Color::Green),
+                BatchAction::Repaired => Cell::new("Repaired").fg(Color::Green),
+                BatchAction::Copied => Cell::new("Copied").fg(Color::Blue),
+                BatchAction::Skipped => Cell::new("Skipped").fg(Color::Yellow),
+                BatchAction::Failed => Cell::new("Failed").fg(Color::Red),
+            };
+
+            let size_str = format_size_change(item.source_size, item.target_size);
+
+            table.add_row(vec![
+                Cell::new(item.relative_path.display().to_string()),
+                Cell::new(item.file_type.to_string()),
+                action_cell,
+                Cell::new(size_str),
+                Cell::new(&item.details),
+            ]);
+        }
+
+        table.to_string()
+    }
+
+    /// Renders a single-line summary of totals.
+    pub fn render_summary_line(&self) -> String {
+        format!(
+            "Summary: {} files scanned | {} successful | {} copied | {} skipped | {} error(s)",
+            self.total_files(),
+            self.total_success(),
+            self.total_copied(),
+            self.total_skipped(),
+            self.total_errors()
+        )
+    }
+
+    /// Prints the table and summary line to stdout.
+    pub fn print(&self) {
+        println!("{}", self.render_table());
+        println!("{}", self.render_summary_line());
+    }
+}
+
+/// Formats a byte count into human-readable units (B, KB, MB, GB).
+pub fn format_size(bytes: Option<u64>) -> String {
+    match bytes {
+        None => "-".to_string(),
+        Some(b) if b < 1024 => format!("{} B", b),
+        Some(b) if b < 1024 * 1024 => format!("{:.1} KB", b as f64 / 1024.0),
+        Some(b) if b < 1024 * 1024 * 1024 => format!("{:.1} MB", b as f64 / (1024.0 * 1024.0)),
+        Some(b) => format!("{:.2} GB", b as f64 / (1024.0 * 1024.0 * 1024.0)),
+    }
+}
+
+/// Formats a before -> after size string.
+pub fn format_size_change(source: Option<u64>, target: Option<u64>) -> String {
+    let src_str = format_size(source);
+    let tgt_str = format_size(target);
+    if target.is_some() && source != target {
+        format!("{} -> {}", src_str, tgt_str)
+    } else {
+        src_str
+    }
+}
+
+/// Information about a scanned entry in the directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScannedEntry {
+    pub absolute_path: PathBuf,
+    pub relative_path: PathBuf,
+}
+
+/// Recursively scans a directory for files, ignoring symlinks and optionally skipping an output directory.
+pub fn scan_directory<P: AsRef<std::path::Path>>(
+    root: P,
+    exclude_dir: Option<&std::path::Path>,
+) -> std::io::Result<Vec<ScannedEntry>> {
+    let root = root.as_ref();
+    let _canonical_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let canonical_exclude = exclude_dir.and_then(|p| p.canonicalize().ok());
+
+    let mut entries = Vec::new();
+
+    for entry in walkdir::WalkDir::new(root).follow_links(false).into_iter() {
+        let entry = match entry {
+            Ok(e) => e,
+            Err(e) => {
+                let msg = e.to_string();
+                return Err(e.into_io_error().unwrap_or_else(|| {
+                    std::io::Error::new(std::io::ErrorKind::Other, msg)
+                }));
+            }
+        };
+
+        // Skip symlinks
+        if entry.path_is_symlink() {
+            continue;
+        }
+
+        if entry.file_type().is_file() {
+            let path = entry.path();
+            if let Some(ref excl) = canonical_exclude {
+                if let Ok(canon_path) = path.canonicalize() {
+                    if canon_path.starts_with(excl) {
+                        continue;
+                    }
+                }
+            }
+
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(path)
+                .to_path_buf();
+
+            entries.push(ScannedEntry {
+                absolute_path: path.to_path_buf(),
+                relative_path: rel,
+            });
+        }
+    }
+
+    // Sort entries by relative path for deterministic order
+    entries.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+
+    Ok(entries)
+}
+
+/// Detects the file type of a path based on extension and magic bytes.
+pub fn detect_file_type<P: AsRef<std::path::Path>>(path: P) -> FileType {
+    use std::io::Read;
+
+    let p = path.as_ref();
+    let ext = p
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase());
+
+    match ext.as_deref() {
+        Some("stl") => FileType::Stl,
+        Some("3mf") => FileType::ThreeMf,
+        Some(other) => {
+            // Check magic bytes for ZIP/3MF
+            if let Ok(mut file) = std::fs::File::open(p) {
+                let mut magic = [0u8; 4];
+                if let Ok(n) = file.read(&mut magic) {
+                    if n >= 4 && &magic == b"PK\x03\x04" {
+                        return FileType::ThreeMf;
+                    }
+                }
+            }
+            FileType::Other(other.to_string())
+        }
+        None => {
+            if let Ok(mut file) = std::fs::File::open(p) {
+                let mut magic = [0u8; 4];
+                if let Ok(n) = file.read(&mut magic) {
+                    if n >= 4 && &magic == b"PK\x03\x04" {
+                        return FileType::ThreeMf;
+                    }
+                }
+            }
+            FileType::Other(String::new())
+        }
+    }
+}
+
+/// Computes the target path for a scanned entry based on its type and whether an output directory is specified.
+pub fn compute_target_path(
+    entry: &ScannedEntry,
+    file_type: &FileType,
+    output_dir: Option<&std::path::Path>,
+) -> Option<PathBuf> {
+    match output_dir {
+        Some(out) => {
+            let rel = &entry.relative_path;
+            match file_type {
+                FileType::Stl => Some(out.join(rel).with_extension("3mf")),
+                FileType::ThreeMf | FileType::Other(_) => Some(out.join(rel)),
+            }
+        }
+        None => match file_type {
+            FileType::Stl => Some(entry.absolute_path.with_extension("3mf")),
+            FileType::ThreeMf => Some(entry.absolute_path.clone()),
+            FileType::Other(_) => None,
+        },
+    }
+}
+
+/// Copies an unhandled non-3D file to the destination path, creating parent directories if needed.
+pub fn copy_unhandled_file<P: AsRef<std::path::Path>, Q: AsRef<std::path::Path>>(
+    source: P,
+    target: Q,
+) -> std::io::Result<u64> {
+    let source = source.as_ref();
+    let target = target.as_ref();
+
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+
+    std::fs::copy(source, target)
+}
+
+/// Trait for prompting user confirmation on overwrite.
+pub trait OverwritePrompt {
+    fn confirm_overwrite(&mut self, path: &std::path::Path) -> bool;
+}
+
+/// Standard interactive prompt reading from stdin.
+pub struct StdinPrompt;
+
+impl OverwritePrompt for StdinPrompt {
+    fn confirm_overwrite(&mut self, path: &std::path::Path) -> bool {
+        use std::io::{self, Write};
+        print!(
+            "Target file already exists: {}. Overwrite? [y/N]: ",
+            path.display()
+        );
+        let _ = io::stdout().flush();
+
+        let mut input = String::new();
+        if io::stdin().read_line(&mut input).is_ok() {
+            let trimmed = input.trim().to_lowercase();
+            trimmed == "y" || trimmed == "yes" || trimmed == "o" || trimmed == "oui"
+        } else {
+            false
+        }
+    }
+}
+
+/// Constant prompt implementation for testing or scripting.
+pub struct AlwaysPrompt(pub bool);
+
+impl OverwritePrompt for AlwaysPrompt {
+    fn confirm_overwrite(&mut self, _path: &std::path::Path) -> bool {
+        self.0
+    }
+}
+
+/// Determines whether a target file should be written, taking `--force` and prompts into account.
+pub fn should_write_target<P: OverwritePrompt>(
+    target_path: &std::path::Path,
+    force: bool,
+    prompt: &mut P,
+) -> bool {
+    if !target_path.exists() {
+        return true;
+    }
+    if force {
+        return true;
+    }
+    prompt.confirm_overwrite(target_path)
+}
+
+/// Orchestrates batch conversion and repair across directories.
+pub struct BatchProcessor {
+    pub input_dir: PathBuf,
+    pub output_dir: Option<PathBuf>,
+    pub repair_level: crate::RepairLevel,
+    pub weld_tolerance: f32,
+    pub force: bool,
+}
+
+impl BatchProcessor {
+    pub fn new(input_dir: PathBuf) -> Self {
+        Self {
+            input_dir,
+            output_dir: None,
+            repair_level: crate::RepairLevel::Light,
+            weld_tolerance: 1e-4,
+            force: false,
+        }
+    }
+
+    pub fn with_output_dir(mut self, output_dir: Option<PathBuf>) -> Self {
+        self.output_dir = output_dir;
+        self
+    }
+
+    pub fn with_repair(mut self, level: crate::RepairLevel, weld_tolerance: f32) -> Self {
+        self.repair_level = level;
+        self.weld_tolerance = weld_tolerance;
+        self
+    }
+
+    pub fn with_force(mut self, force: bool) -> Self {
+        self.force = force;
+        self
+    }
+
+    pub fn run<P: OverwritePrompt>(&self, prompt: &mut P) -> crate::Result<BatchSummary> {
+        if !self.input_dir.exists() {
+            return Err(crate::Error::Io(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("Input directory not found: {}", self.input_dir.display()),
+            )));
+        }
+        if !self.input_dir.is_dir() {
+            return Err(crate::Error::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!(
+                    "Input path is not a directory: {}",
+                    self.input_dir.display()
+                ),
+            )));
+        }
+
+        if let Some(ref out) = self.output_dir {
+            std::fs::create_dir_all(out)?;
+        }
+
+        let scanned = scan_directory(&self.input_dir, self.output_dir.as_deref())?;
+        let mut summary = BatchSummary::new();
+
+        for entry in scanned {
+            let file_type = detect_file_type(&entry.absolute_path);
+            let source_size = std::fs::metadata(&entry.absolute_path)
+                .map(|m| m.len())
+                .ok();
+            let target_path =
+                compute_target_path(&entry, &file_type, self.output_dir.as_deref());
+
+            match file_type {
+                FileType::Other(_) => match target_path {
+                    Some(target) => {
+                        if !should_write_target(&target, self.force, prompt) {
+                            summary.add(BatchItemReport {
+                                relative_path: entry.relative_path,
+                                file_type,
+                                action: BatchAction::Skipped,
+                                status: BatchStatus::Skipped,
+                                source_size,
+                                target_size: None,
+                                details: "Skipped overwrite".into(),
+                            });
+                            continue;
+                        }
+
+                        match copy_unhandled_file(&entry.absolute_path, &target) {
+                            Ok(bytes) => {
+                                summary.add(BatchItemReport {
+                                    relative_path: entry.relative_path,
+                                    file_type,
+                                    action: BatchAction::Copied,
+                                    status: BatchStatus::Success,
+                                    source_size,
+                                    target_size: Some(bytes),
+                                    details: "Copied verbatim".into(),
+                                });
+                            }
+                            Err(e) => {
+                                summary.add(BatchItemReport {
+                                    relative_path: entry.relative_path,
+                                    file_type,
+                                    action: BatchAction::Failed,
+                                    status: BatchStatus::Error(e.to_string()),
+                                    source_size,
+                                    target_size: None,
+                                    details: format!("Copy error: {}", e),
+                                });
+                            }
+                        }
+                    }
+                    None => {
+                        summary.add(BatchItemReport {
+                            relative_path: entry.relative_path,
+                            file_type,
+                            action: BatchAction::Skipped,
+                            status: BatchStatus::Skipped,
+                            source_size,
+                            target_size: None,
+                            details: "Untouched (no output directory)".into(),
+                        });
+                    }
+                },
+                FileType::Stl | FileType::ThreeMf => {
+                    let target = match target_path {
+                        Some(t) => t,
+                        None => continue,
+                    };
+
+                    if !should_write_target(&target, self.force, prompt) {
+                        summary.add(BatchItemReport {
+                            relative_path: entry.relative_path,
+                            file_type,
+                            action: BatchAction::Skipped,
+                            status: BatchStatus::Skipped,
+                            source_size,
+                            target_size: None,
+                            details: "Skipped overwrite".into(),
+                        });
+                        continue;
+                    }
+
+                    match crate::io::load_mesh(&entry.absolute_path) {
+                        Ok(mut mesh) => {
+                            let details = if self.repair_level != crate::RepairLevel::None {
+                                let pipeline = crate::RepairPipeline::new(self.repair_level)
+                                    .with_weld_tolerance(self.weld_tolerance);
+                                let rep = pipeline.apply(&mut mesh);
+                                format!(
+                                    "{} vert ({} welded), {} tri ({} degen rem), {} flipped",
+                                    rep.final_vertices,
+                                    rep.vertices_welded,
+                                    rep.final_triangles,
+                                    rep.degenerate_faces_removed,
+                                    rep.normals_flipped
+                                )
+                            } else {
+                                format!(
+                                    "{} vert, {} tri (no repair)",
+                                    mesh.vertex_count(),
+                                    mesh.triangle_count()
+                                )
+                            };
+
+                            if let Some(parent) = target.parent() {
+                                if let Err(e) = std::fs::create_dir_all(parent) {
+                                    summary.add(BatchItemReport {
+                                        relative_path: entry.relative_path,
+                                        file_type,
+                                        action: BatchAction::Failed,
+                                        status: BatchStatus::Error(e.to_string()),
+                                        source_size,
+                                        target_size: None,
+                                        details: format!("Directory creation error: {}", e),
+                                    });
+                                    continue;
+                                }
+                            }
+
+                            match crate::io::write_3mf_to_file(&target, &mesh) {
+                                Ok(()) => {
+                                    let target_size =
+                                        std::fs::metadata(&target).map(|m| m.len()).ok();
+                                    let action = if file_type == FileType::Stl {
+                                        BatchAction::Converted
+                                    } else {
+                                        BatchAction::Repaired
+                                    };
+                                    summary.add(BatchItemReport {
+                                        relative_path: entry.relative_path,
+                                        file_type,
+                                        action,
+                                        status: BatchStatus::Success,
+                                        source_size,
+                                        target_size,
+                                        details,
+                                    });
+                                }
+                                Err(e) => {
+                                    summary.add(BatchItemReport {
+                                        relative_path: entry.relative_path,
+                                        file_type,
+                                        action: BatchAction::Failed,
+                                        status: BatchStatus::Error(e.to_string()),
+                                        source_size,
+                                        target_size: None,
+                                        details: format!("Write error: {}", e),
+                                    });
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            summary.add(BatchItemReport {
+                                relative_path: entry.relative_path,
+                                file_type,
+                                action: BatchAction::Failed,
+                                status: BatchStatus::Error(e.to_string()),
+                                source_size,
+                                target_size: None,
+                                details: format!("Read error: {}", e),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(summary)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_format_size() {
+        assert_eq!(format_size(None), "-");
+        assert_eq!(format_size(Some(0)), "0 B");
+        assert_eq!(format_size(Some(512)), "512 B");
+        assert_eq!(format_size(Some(1024)), "1.0 KB");
+        assert_eq!(format_size(Some(1536)), "1.5 KB");
+        assert_eq!(format_size(Some(1024 * 1024)), "1.0 MB");
+        assert_eq!(format_size(Some(2 * 1024 * 1024 * 1024)), "2.00 GB");
+    }
+
+    #[test]
+    fn test_format_size_change() {
+        assert_eq!(format_size_change(Some(1024), Some(2048)), "1.0 KB -> 2.0 KB");
+        assert_eq!(format_size_change(Some(1024), Some(1024)), "1.0 KB");
+        assert_eq!(format_size_change(Some(1024), None), "1.0 KB");
+    }
+
+    #[test]
+    fn test_batch_summary_counts() {
+        let mut summary = BatchSummary::new();
+        assert_eq!(summary.total_files(), 0);
+
+        summary.add(BatchItemReport::new(
+            PathBuf::from("a.stl"),
+            FileType::Stl,
+            BatchAction::Converted,
+            BatchStatus::Success,
+        ));
+        summary.add(BatchItemReport::new(
+            PathBuf::from("b.txt"),
+            FileType::Other("txt".into()),
+            BatchAction::Copied,
+            BatchStatus::Success,
+        ));
+        summary.add(BatchItemReport::new(
+            PathBuf::from("c.3mf"),
+            FileType::ThreeMf,
+            BatchAction::Skipped,
+            BatchStatus::Skipped,
+        ));
+        summary.add(BatchItemReport::new(
+            PathBuf::from("d.stl"),
+            FileType::Stl,
+            BatchAction::Failed,
+            BatchStatus::Error("Corrupted file".into()),
+        ));
+
+        assert_eq!(summary.total_files(), 4);
+        assert_eq!(summary.total_success(), 2);
+        assert_eq!(summary.total_copied(), 1);
+        assert_eq!(summary.total_skipped(), 1);
+        assert_eq!(summary.total_errors(), 1);
+    }
+
+    #[test]
+    fn test_scan_directory_recursive_and_symlinks() {
+        use std::fs::{create_dir_all, File};
+        use std::io::Write;
+        use tempfile::tempdir;
+
+        let dir = tempdir().unwrap();
+        let sub = dir.path().join("sub");
+        create_dir_all(&sub).unwrap();
+
+        let file1 = dir.path().join("root.stl");
+        let file2 = sub.join("child.3mf");
+        let file3 = sub.join("doc.txt");
+
+        File::create(&file1).unwrap().write_all(b"dummy stl").unwrap();
+        File::create(&file2).unwrap().write_all(b"PK\x03\x04dummy").unwrap();
+        File::create(&file3).unwrap().write_all(b"hello").unwrap();
+
+        // Create a symlink to file1
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let sym = dir.path().join("symlink.stl");
+            let _ = symlink(&file1, &sym);
+            let dir_sym = dir.path().join("symlink_dir");
+            let _ = symlink(&sub, &dir_sym);
+        }
+
+        let entries = scan_directory(dir.path(), None).unwrap();
+        // Should find root.stl, sub/child.3mf, sub/doc.txt, but NOT symlink.stl or symlink_dir
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].relative_path, PathBuf::from("root.stl"));
+        assert_eq!(entries[1].relative_path, PathBuf::from("sub/child.3mf"));
+        assert_eq!(entries[2].relative_path, PathBuf::from("sub/doc.txt"));
+    }
+
+    #[test]
+    fn test_scan_directory_exclude_output() {
+        use std::fs::{create_dir_all, File};
+        use tempfile::tempdir;
+
+        let dir = tempdir().unwrap();
+        let out = dir.path().join("out");
+        create_dir_all(&out).unwrap();
+
+        let file1 = dir.path().join("in.stl");
+        let file2 = out.join("out.3mf");
+        File::create(&file1).unwrap();
+        File::create(&file2).unwrap();
+
+        let entries = scan_directory(dir.path(), Some(&out)).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].relative_path, PathBuf::from("in.stl"));
+    }
+
+    #[test]
+    fn test_detect_file_type() {
+        use std::fs::File;
+        use std::io::Write;
+        use tempfile::tempdir;
+
+        let dir = tempdir().unwrap();
+        let stl_file = dir.path().join("model.stl");
+        let mf_file = dir.path().join("model.3mf");
+        let txt_file = dir.path().join("readme.TXT");
+        let magic_zip = dir.path().join("unknown_ext");
+
+        File::create(&stl_file).unwrap();
+        File::create(&mf_file).unwrap();
+        File::create(&txt_file).unwrap();
+        File::create(&magic_zip).unwrap().write_all(b"PK\x03\x04rest").unwrap();
+
+        assert_eq!(detect_file_type(&stl_file), FileType::Stl);
+        assert_eq!(detect_file_type(&mf_file), FileType::ThreeMf);
+        assert_eq!(detect_file_type(&txt_file), FileType::Other("txt".to_string()));
+        assert_eq!(detect_file_type(&magic_zip), FileType::ThreeMf);
+    }
+
+    #[test]
+    fn test_compute_target_path() {
+        let entry_stl = ScannedEntry {
+            absolute_path: PathBuf::from("/in/models/part.stl"),
+            relative_path: PathBuf::from("models/part.stl"),
+        };
+        let entry_mf = ScannedEntry {
+            absolute_path: PathBuf::from("/in/models/part.3mf"),
+            relative_path: PathBuf::from("models/part.3mf"),
+        };
+        let entry_txt = ScannedEntry {
+            absolute_path: PathBuf::from("/in/docs/readme.txt"),
+            relative_path: PathBuf::from("docs/readme.txt"),
+        };
+
+        let out = PathBuf::from("/out");
+
+        // With output dir
+        assert_eq!(
+            compute_target_path(&entry_stl, &FileType::Stl, Some(&out)),
+            Some(PathBuf::from("/out/models/part.3mf"))
+        );
+        assert_eq!(
+            compute_target_path(&entry_mf, &FileType::ThreeMf, Some(&out)),
+            Some(PathBuf::from("/out/models/part.3mf"))
+        );
+        assert_eq!(
+            compute_target_path(&entry_txt, &FileType::Other("txt".into()), Some(&out)),
+            Some(PathBuf::from("/out/docs/readme.txt"))
+        );
+
+        // Without output dir (in-place)
+        assert_eq!(
+            compute_target_path(&entry_stl, &FileType::Stl, None),
+            Some(PathBuf::from("/in/models/part.3mf"))
+        );
+        assert_eq!(
+            compute_target_path(&entry_mf, &FileType::ThreeMf, None),
+            Some(PathBuf::from("/in/models/part.3mf"))
+        );
+        assert_eq!(
+            compute_target_path(&entry_txt, &FileType::Other("txt".into()), None),
+            None
+        );
+    }
+
+    #[test]
+    fn test_copy_unhandled_file_creates_dirs() {
+        use std::fs::File;
+        use std::io::Write;
+        use tempfile::tempdir;
+
+        let src_dir = tempdir().unwrap();
+        let dst_dir = tempdir().unwrap();
+
+        let src_file = src_dir.path().join("sub1/sub2/manual.pdf");
+        std::fs::create_dir_all(src_file.parent().unwrap()).unwrap();
+        File::create(&src_file).unwrap().write_all(b"PDF content").unwrap();
+
+        let dst_file = dst_dir.path().join("sub1/sub2/manual.pdf");
+        assert!(!dst_file.exists());
+
+        let bytes = copy_unhandled_file(&src_file, &dst_file).unwrap();
+        assert_eq!(bytes, 11);
+        assert!(dst_file.exists());
+        assert_eq!(std::fs::read(&dst_file).unwrap(), b"PDF content");
+    }
+
+    #[test]
+    fn test_should_write_target() {
+        use std::fs::File;
+        use tempfile::tempdir;
+
+        let dir = tempdir().unwrap();
+        let target = dir.path().join("target.3mf");
+
+        // Non-existent target -> always writes without prompt
+        let mut prompt_no = AlwaysPrompt(false);
+        assert!(should_write_target(&target, false, &mut prompt_no));
+
+        // Create target file
+        File::create(&target).unwrap();
+
+        // Target exists, force = true -> writes without prompt
+        assert!(should_write_target(&target, true, &mut prompt_no));
+
+        // Target exists, force = false, prompt = false -> skips (false)
+        assert!(!should_write_target(&target, false, &mut prompt_no));
+
+        // Target exists, force = false, prompt = true -> writes (true)
+        let mut prompt_yes = AlwaysPrompt(true);
+        assert!(should_write_target(&target, false, &mut prompt_yes));
+    }
+
+    #[test]
+    fn test_batch_processor_run() {
+        use crate::io::write_3mf_to_file;
+        use crate::Mesh;
+        use std::fs::{create_dir_all, File};
+        use std::io::Write;
+        use tempfile::tempdir;
+
+        let in_dir = tempdir().unwrap();
+        let out_dir = tempdir().unwrap();
+
+        // 1. Valid STL
+        let stl_path = in_dir.path().join("model.stl");
+        let ascii_stl = b"solid test\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid test\n";
+        File::create(&stl_path).unwrap().write_all(ascii_stl).unwrap();
+
+        // 2. Valid 3MF in subfolder
+        let sub = in_dir.path().join("nested");
+        create_dir_all(&sub).unwrap();
+        let mf_path = sub.join("nested_model.3mf");
+        let mut mesh = Mesh::new();
+        let v1 = mesh.add_vertex(0.0, 0.0, 0.0);
+        let v2 = mesh.add_vertex(1.0, 0.0, 0.0);
+        let v3 = mesh.add_vertex(0.0, 1.0, 0.0);
+        mesh.add_triangle(v1, v2, v3);
+        write_3mf_to_file(&mf_path, &mesh).unwrap();
+
+        // 3. Unhandled non-3D file
+        let txt_path = sub.join("info.txt");
+        File::create(&txt_path).unwrap().write_all(b"Asset details").unwrap();
+
+        // 4. Corrupted file with .stl extension (declares 100 triangles but has no triangle data)
+        let bad_stl = in_dir.path().join("bad.stl");
+        let mut bad_data = vec![0u8; 80];
+        bad_data.extend_from_slice(&100u32.to_le_bytes());
+        File::create(&bad_stl).unwrap().write_all(&bad_data).unwrap();
+
+        let mut prompt = AlwaysPrompt(false);
+        let processor = BatchProcessor::new(in_dir.path().to_path_buf())
+            .with_output_dir(Some(out_dir.path().to_path_buf()))
+            .with_force(false);
+
+        let summary = processor.run(&mut prompt).unwrap();
+
+        assert_eq!(summary.total_files(), 4);
+        assert_eq!(summary.total_success(), 3); // stl converted, 3mf repaired, txt copied
+        assert_eq!(summary.total_errors(), 1); // bad.stl failed
+
+        // Check output directory contents
+        assert!(out_dir.path().join("model.3mf").exists());
+        assert!(out_dir.path().join("nested/nested_model.3mf").exists());
+        assert!(out_dir.path().join("nested/info.txt").exists());
+        assert_eq!(
+            std::fs::read(out_dir.path().join("nested/info.txt")).unwrap(),
+            b"Asset details"
+        );
+    }
+
+    #[test]
+    fn test_render_table_and_summary_line() {
+        let mut summary = BatchSummary::new();
+        summary.add(BatchItemReport {
+            relative_path: PathBuf::from("models/bracket.stl"),
+            file_type: FileType::Stl,
+            action: BatchAction::Converted,
+            status: BatchStatus::Success,
+            source_size: Some(1024 * 1024),
+            target_size: Some(512 * 1024),
+            details: "100 vert, 50 tri".into(),
+        });
+
+        let table_str = summary.render_table();
+        assert!(table_str.contains("File"));
+        assert!(table_str.contains("models/bracket.stl"));
+        assert!(table_str.contains("STL"));
+        assert!(table_str.contains("Converted"));
+        assert!(table_str.contains("1.0 MB -> 512.0 KB"));
+
+        let line = summary.render_summary_line();
+        assert!(line.contains("1 files scanned | 1 successful | 0 copied | 0 skipped | 0 error(s)"));
+    }
+}
