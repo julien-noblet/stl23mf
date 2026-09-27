@@ -2,7 +2,7 @@ pub mod cleanup;
 pub mod normals;
 pub mod welding;
 
-pub use cleanup::remove_degenerate_faces;
+pub use cleanup::{remove_degenerate_faces, remove_non_manifold_sheets};
 pub use normals::unify_normals;
 pub use welding::{compact_vertices, weld_vertices};
 
@@ -14,6 +14,7 @@ pub struct RepairReport {
     pub initial_triangles: usize,
     pub final_triangles: usize,
     pub degenerate_faces_removed: usize,
+    pub internal_faces_removed: usize,
     pub normals_flipped: usize,
 }
 
@@ -77,6 +78,7 @@ impl RepairPipeline {
                 initial_triangles,
                 final_triangles: initial_triangles,
                 degenerate_faces_removed: 0,
+                internal_faces_removed: 0,
                 normals_flipped: 0,
             };
         }
@@ -87,10 +89,13 @@ impl RepairPipeline {
         // 2. Remove degenerate faces (collapsed / zero-area)
         let degenerate_faces_removed = remove_degenerate_faces(mesh);
 
-        // 3. Compact vertices to purge unreferenced ones
+        // 3. Remove non-manifold internal sheets/fins
+        let internal_faces_removed = remove_non_manifold_sheets(mesh);
+
+        // 4. Compact vertices to purge unreferenced ones
         compact_vertices(mesh);
 
-        // 4. Unify normals across shared edges
+        // 5. Unify normals across shared edges
         let normals_flipped = unify_normals(mesh);
 
         RepairReport {
@@ -100,6 +105,7 @@ impl RepairPipeline {
             initial_triangles,
             final_triangles: mesh.triangle_count(),
             degenerate_faces_removed,
+            internal_faces_removed,
             normals_flipped,
         }
     }
@@ -140,8 +146,8 @@ mod tests {
         assert_eq!(report.initial_vertices, 6);
         assert_eq!(report.vertices_welded, 2);
         assert_eq!(report.degenerate_faces_removed, 1);
+        assert_eq!(report.internal_faces_removed, 0);
         assert_eq!(report.final_triangles, 2);
         assert_eq!(report.normals_flipped, 1);
     }
 }
-

@@ -86,14 +86,26 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         );
         let pipeline = RepairPipeline::new(level).with_weld_tolerance(cli.weld_tolerance);
         let report = pipeline.apply(&mut mesh);
-        println!(
-            "Repair report: welded {} vertices (final: {}), removed {} degenerate faces (final: {}), flipped {} normals",
-            report.vertices_welded,
-            report.final_vertices,
-            report.degenerate_faces_removed,
-            report.final_triangles,
-            report.normals_flipped
-        );
+        if report.internal_faces_removed > 0 {
+            println!(
+                "Repair report: welded {} vertices (final: {}), removed {} degenerate faces, removed {} internal faces (final: {}), flipped {} normals",
+                report.vertices_welded,
+                report.final_vertices,
+                report.degenerate_faces_removed,
+                report.internal_faces_removed,
+                report.final_triangles,
+                report.normals_flipped
+            );
+        } else {
+            println!(
+                "Repair report: welded {} vertices (final: {}), removed {} degenerate faces (final: {}), flipped {} normals",
+                report.vertices_welded,
+                report.final_vertices,
+                report.degenerate_faces_removed,
+                report.final_triangles,
+                report.normals_flipped
+            );
+        }
     }
 
     println!("Writing 3MF to: {}", output_path.display());
