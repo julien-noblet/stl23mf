@@ -339,9 +339,23 @@ pub fn copy_unhandled_file<P: AsRef<std::path::Path>, Q: AsRef<std::path::Path>>
     std::fs::copy(source, target)
 }
 
-/// Trait for prompting user confirmation on overwrite.
+/// Trait for prompting user confirmation on overwrite and repair escalation.
 pub trait OverwritePrompt {
     fn confirm_overwrite(&mut self, path: &std::path::Path) -> bool;
+
+    fn confirm_escalation(&mut self, message: &str) -> bool {
+        use std::io::{self, Write};
+        print!("{} [y/N]: ", message);
+        let _ = io::stdout().flush();
+
+        let mut input = String::new();
+        if io::stdin().read_line(&mut input).is_ok() {
+            let trimmed = input.trim().to_lowercase();
+            trimmed == "y" || trimmed == "yes" || trimmed == "o" || trimmed == "oui"
+        } else {
+            false
+        }
+    }
 }
 
 /// Standard interactive prompt reading from stdin.
@@ -373,6 +387,10 @@ impl OverwritePrompt for AlwaysPrompt {
     fn confirm_overwrite(&mut self, _path: &std::path::Path) -> bool {
         self.0
     }
+
+    fn confirm_escalation(&mut self, _message: &str) -> bool {
+        self.0
+    }
 }
 
 /// Determines whether a target file should be written, taking `--force` and prompts into account.
@@ -399,6 +417,9 @@ pub struct BatchProcessor {
     pub min_island_faces: usize,
     pub simplify_options: Option<crate::SimplifyOptions>,
     pub force: bool,
+    pub auto_heal: bool,
+    pub non_interactive: bool,
+    pub verbose: u8,
 }
 
 impl BatchProcessor {
@@ -411,6 +432,9 @@ impl BatchProcessor {
             min_island_faces: 4,
             simplify_options: None,
             force: false,
+            auto_heal: false,
+            non_interactive: false,
+            verbose: 0,
         }
     }
 
@@ -437,6 +461,21 @@ impl BatchProcessor {
 
     pub fn with_force(mut self, force: bool) -> Self {
         self.force = force;
+        self
+    }
+
+    pub fn with_auto_heal(mut self, auto_heal: bool) -> Self {
+        self.auto_heal = auto_heal;
+        self
+    }
+
+    pub fn with_non_interactive(mut self, non_interactive: bool) -> Self {
+        self.non_interactive = non_interactive;
+        self
+    }
+
+    pub fn with_verbose(mut self, verbose: u8) -> Self {
+        self.verbose = verbose;
         self
     }
 
@@ -545,7 +584,7 @@ impl BatchProcessor {
 
                     match crate::io::load_mesh(&entry.absolute_path) {
                         Ok(mut mesh) => {
-                            let details = if self.repair_level != crate::RepairLevel::None
+                            let (rep, health) = if self.repair_level != crate::RepairLevel::None
                                 || self.simplify_options.is_some()
                             {
                                 let mut pipeline = crate::RepairPipeline::new(self.repair_level)
@@ -554,7 +593,92 @@ impl BatchProcessor {
                                 if let Some(ref opts) = self.simplify_options {
                                     pipeline = pipeline.with_simplify_options(opts.clone());
                                 }
-                                let rep = pipeline.apply(&mut mesh);
+                                let mut rep = pipeline.apply(&mut mesh);
+                                let mut health = crate::MeshHealth::analyze(&mesh);
+
+                                use std::io::IsTerminal;
+                                let can_prompt = !self.non_interactive && std::io::stdin().is_terminal();
+                                let mut current_lvl = self.repair_level;
+                                let mut current_simp = self.simplify_options.clone();
+
+                                while !health.is_watertight {
+                                    if let Some(next_lvl) = current_lvl.next_level() {
+                                        let should_escalate = if self.auto_heal {
+                                            true
+                                        } else if self.non_interactive || !can_prompt {
+                                            false
+                                        } else {
+                                            let msg = format!(
+                                                "File '{}': mesh is not manifold ({}). Escalate repair level to '{}'?",
+                                                entry.relative_path.display(),
+                                                health.defect_description(),
+                                                next_lvl
+                                            );
+                                            prompt.confirm_escalation(&msg)
+                                        };
+
+                                        if should_escalate {
+                                            if self.verbose >= 1 {
+                                                println!(
+                                                    "[{}] Escalating repair level to '{}'...",
+                                                    entry.relative_path.display(),
+                                                    next_lvl
+                                                );
+                                            }
+                                            let delta = pipeline.escalate_to_level(&mut mesh, next_lvl);
+                                            rep.merge(&delta);
+                                            current_lvl = next_lvl;
+                                            health = crate::MeshHealth::analyze(&mesh);
+                                            continue;
+                                        } else {
+                                            break;
+                                        }
+                                    } else if current_simp.is_none() {
+                                        let should_simplify = if self.auto_heal {
+                                            true
+                                        } else if self.non_interactive || !can_prompt {
+                                            false
+                                        } else {
+                                            let msg = format!(
+                                                "File '{}': repair level 'max' reached but mesh is still non-manifold ({}). Attempt QEM simplification (--simplify extra-high)?",
+                                                entry.relative_path.display(),
+                                                health.defect_description()
+                                            );
+                                            prompt.confirm_escalation(&msg)
+                                        };
+
+                                        if should_simplify {
+                                            if self.verbose >= 1 {
+                                                println!(
+                                                    "[{}] Applying QEM simplification (--simplify extra-high)...",
+                                                    entry.relative_path.display()
+                                                );
+                                            }
+                                            let default_opts = crate::SimplifyOptions {
+                                                preset: Some(crate::SimplifyPreset::ExtraHigh),
+                                                max_error: None,
+                                                decimate_ratio: None,
+                                            };
+                                            let delta = pipeline.escalate_to_simplify(&mut mesh, &default_opts);
+                                            rep.merge(&delta);
+                                            current_simp = Some(default_opts);
+                                            health = crate::MeshHealth::analyze(&mesh);
+                                            break;
+                                        } else {
+                                            break;
+                                        }
+                                    } else {
+                                        break;
+                                    }
+                                }
+
+                                (Some(rep), health)
+                            } else {
+                                let health = crate::MeshHealth::analyze(&mesh);
+                                (None, health)
+                            };
+
+                            let details = if let Some(rep) = rep {
                                 let mut parts = vec![
                                     format!(
                                         "{} vert ({} welded)",
@@ -575,14 +699,36 @@ impl BatchProcessor {
                                     parts.push(format!("{} simplified", rep.triangles_simplified));
                                 }
                                 parts.push(format!("{} flipped", rep.normals_flipped));
-                                parts.join(", ")
+                                let tag = if health.is_watertight {
+                                    "[Manifold]"
+                                } else {
+                                    "[Non-manifold]"
+                                };
+                                format!("{} {}", tag, parts.join(", "))
                             } else {
+                                let tag = if health.is_watertight {
+                                    "[Manifold]"
+                                } else {
+                                    "[Non-manifold]"
+                                };
                                 format!(
-                                    "{} vert, {} tri (no repair)",
+                                    "{} {} vert, {} tri (no repair)",
+                                    tag,
                                     mesh.vertex_count(),
                                     mesh.triangle_count()
                                 )
                             };
+
+                            if self.verbose >= 1 {
+                                println!(
+                                    "[{}] {}",
+                                    entry.relative_path.display(),
+                                    health.summary_line()
+                                );
+                            }
+                            if self.verbose >= 2 {
+                                println!("{}", health.detailed_block(&mesh));
+                            }
 
                             if let Some(parent) = target.parent() {
                                 if let Err(e) = std::fs::create_dir_all(parent) {
@@ -989,5 +1135,62 @@ mod tests {
 
         let line = summary.render_summary_line();
         assert!(line.contains("1 files scanned | 1 successful | 0 copied | 0 skipped | 0 error(s)"));
+    }
+
+    #[test]
+    fn test_batch_processor_auto_heal() {
+        use crate::io::write_3mf_to_file;
+        use crate::Mesh;
+        use tempfile::tempdir;
+
+        let in_dir = tempdir().unwrap();
+        let out_dir = tempdir().unwrap();
+
+        // Create a mesh with a closed cube plus an isolated stray triangle (orphan island)
+        let mf_path = in_dir.path().join("cube_island.3mf");
+        let mut mesh = Mesh::new();
+        let v000 = mesh.add_vertex(0.0, 0.0, 0.0);
+        let v100 = mesh.add_vertex(10.0, 0.0, 0.0);
+        let v110 = mesh.add_vertex(10.0, 10.0, 0.0);
+        let v010 = mesh.add_vertex(0.0, 10.0, 0.0);
+        let v001 = mesh.add_vertex(0.0, 0.0, 10.0);
+        let v101 = mesh.add_vertex(10.0, 0.0, 10.0);
+        let v111 = mesh.add_vertex(10.0, 10.0, 10.0);
+        let v011 = mesh.add_vertex(0.0, 10.0, 10.0);
+
+        mesh.add_triangle(v000, v100, v110);
+        mesh.add_triangle(v000, v110, v010);
+        mesh.add_triangle(v001, v111, v101);
+        mesh.add_triangle(v001, v011, v111);
+        mesh.add_triangle(v000, v101, v100);
+        mesh.add_triangle(v000, v001, v101);
+        mesh.add_triangle(v010, v110, v111);
+        mesh.add_triangle(v010, v111, v011);
+        mesh.add_triangle(v000, v010, v011);
+        mesh.add_triangle(v000, v011, v001);
+        mesh.add_triangle(v100, v101, v111);
+        mesh.add_triangle(v100, v111, v110);
+
+        // Stray island
+        let s0 = mesh.add_vertex(50.0, 50.0, 50.0);
+        let s1 = mesh.add_vertex(51.0, 50.0, 50.0);
+        let s2 = mesh.add_vertex(50.0, 51.0, 50.0);
+        mesh.add_triangle(s0, s1, s2);
+
+        write_3mf_to_file(&mf_path, &mesh).unwrap();
+
+        let mut prompt = AlwaysPrompt(false);
+        // With auto_heal enabled, starting at light repair should automatically escalate to medium and heal the island
+        let processor = BatchProcessor::new(in_dir.path().to_path_buf())
+            .with_output_dir(Some(out_dir.path().to_path_buf()))
+            .with_repair(crate::RepairLevel::Light, 1e-4)
+            .with_auto_heal(true);
+
+        let summary = processor.run(&mut prompt).unwrap();
+        assert_eq!(summary.total_files(), 1);
+        assert_eq!(summary.total_success(), 1);
+
+        let item = &summary.items[0];
+        assert!(item.details.contains("[Manifold]"));
     }
 }

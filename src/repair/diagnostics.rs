@@ -1,0 +1,265 @@
+use std::collections::{HashMap, VecDeque};
+use crate::mesh::Mesh;
+
+/// Detailed topological health metrics of a mesh.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MeshHealth {
+    /// True if every edge is shared by exactly 2 faces, forming a closed watertight 2-manifold.
+    pub is_watertight: bool,
+    /// Number of open boundary edges (degree 1).
+    pub open_edges: usize,
+    /// Number of non-manifold edges (degree >= 3).
+    pub non_manifold_edges: usize,
+    /// Number of manifold edges (degree 2).
+    pub manifold_edges: usize,
+    /// Total unique undirected edges.
+    pub total_edges: usize,
+    /// Number of disconnected connected components / shells.
+    pub component_count: usize,
+}
+
+impl MeshHealth {
+    /// Analyzes the topological health and manifoldness of a mesh.
+    pub fn analyze(mesh: &Mesh) -> Self {
+        let num_triangles = mesh.triangle_count();
+        if num_triangles == 0 {
+            return Self {
+                is_watertight: false,
+                open_edges: 0,
+                non_manifold_edges: 0,
+                manifold_edges: 0,
+                total_edges: 0,
+                component_count: 0,
+            };
+        }
+
+        // Map undirected edges to incident triangles
+        let mut edge_to_tris: HashMap<(u32, u32), Vec<usize>> = HashMap::new();
+        for (t_idx, tri) in mesh.triangles.iter().enumerate() {
+            let u_edges = [
+                (tri.v1.min(tri.v2), tri.v1.max(tri.v2)),
+                (tri.v2.min(tri.v3), tri.v2.max(tri.v3)),
+                (tri.v3.min(tri.v1), tri.v3.max(tri.v1)),
+            ];
+            for e in u_edges {
+                edge_to_tris.entry(e).or_default().push(t_idx);
+            }
+        }
+
+        let total_edges = edge_to_tris.len();
+        let mut open_edges = 0;
+        let mut manifold_edges = 0;
+        let mut non_manifold_edges = 0;
+
+        for tris in edge_to_tris.values() {
+            match tris.len() {
+                1 => open_edges += 1,
+                2 => manifold_edges += 1,
+                _ => non_manifold_edges += 1,
+            }
+        }
+
+        // Build face adjacency graph to count connected components
+        let mut adj: Vec<Vec<usize>> = vec![Vec::new(); num_triangles];
+        for tris in edge_to_tris.values() {
+            if tris.len() >= 2 {
+                for &t1 in tris {
+                    for &t2 in tris {
+                        if t1 != t2 {
+                            adj[t1].push(t2);
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut visited = vec![false; num_triangles];
+        let mut component_count = 0;
+
+        for i in 0..num_triangles {
+            if visited[i] {
+                continue;
+            }
+            component_count += 1;
+            let mut queue = VecDeque::new();
+            visited[i] = true;
+            queue.push_back(i);
+
+            while let Some(curr) = queue.pop_front() {
+                for &nbr in &adj[curr] {
+                    if !visited[nbr] {
+                        visited[nbr] = true;
+                        queue.push_back(nbr);
+                    }
+                }
+            }
+        }
+
+        let is_watertight = open_edges == 0 && non_manifold_edges == 0 && num_triangles > 0;
+
+        Self {
+            is_watertight,
+            open_edges,
+            non_manifold_edges,
+            manifold_edges,
+            total_edges,
+            component_count,
+        }
+    }
+
+    /// Single line summary status.
+    pub fn summary_line(&self) -> String {
+        if self.is_watertight {
+            format!(
+                "Status: Manifold (watertight solid, {} shells, 0 defects)",
+                self.component_count
+            )
+        } else {
+            let mut defects = Vec::new();
+            if self.open_edges > 0 {
+                defects.push(format!("{} open boundary edge(s)", self.open_edges));
+            }
+            if self.non_manifold_edges > 0 {
+                defects.push(format!("{} non-manifold edge(s)", self.non_manifold_edges));
+            }
+            if defects.is_empty() {
+                defects.push("empty or unclosed geometry".to_string());
+            }
+            format!(
+                "Status: Non-manifold ({}, {} shell(s))",
+                defects.join(", "),
+                self.component_count
+            )
+        }
+    }
+
+    /// Short defect description suitable for prompting escalation.
+    pub fn defect_description(&self) -> String {
+        let mut defects = Vec::new();
+        if self.open_edges > 0 {
+            defects.push(format!("{} open edge(s)", self.open_edges));
+        }
+        if self.non_manifold_edges > 0 {
+            defects.push(format!("{} non-manifold edge(s)", self.non_manifold_edges));
+        }
+        if defects.is_empty() {
+            "0 triangles".to_string()
+        } else {
+            defects.join(", ")
+        }
+    }
+
+    /// Detailed multiline diagnostic block for verbose output.
+    pub fn detailed_block(&self, mesh: &Mesh) -> String {
+        let mut lines = Vec::new();
+        lines.push("=== Final Mesh Topological Diagnostic ===".to_string());
+        lines.push(format!(
+            "Topology        : {}",
+            if self.is_watertight {
+                "Watertight 2-Manifold"
+            } else {
+                "Non-manifold"
+            }
+        ));
+        lines.push(format!("Shells / Bodies : {}", self.component_count));
+        lines.push(format!("Vertices        : {}", mesh.vertex_count()));
+        lines.push(format!("Triangles       : {}", mesh.triangle_count()));
+        lines.push(format!("Total Edges     : {}", self.total_edges));
+        if self.total_edges > 0 {
+            let manifold_pct = (self.manifold_edges as f64 / self.total_edges as f64) * 100.0;
+            lines.push(format!(
+                "  - Manifold (degree 2)      : {} ({:.1}%)",
+                self.manifold_edges, manifold_pct
+            ));
+            lines.push(format!(
+                "  - Open boundary (degree 1) : {}",
+                self.open_edges
+            ));
+            lines.push(format!(
+                "  - Non-manifold (degree >=3): {}",
+                self.non_manifold_edges
+            ));
+        }
+        if let Some((min, max)) = mesh.bounding_box() {
+            let dx = max[0] - min[0];
+            let dy = max[1] - min[1];
+            let dz = max[2] - min[2];
+            lines.push(format!("Bounding Box    : [{:.2} x {:.2} x {:.2}]", dx, dy, dz));
+        }
+        lines.push("==========================================".to_string());
+        lines.join("\n")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_empty_mesh_health() {
+        let mesh = Mesh::new();
+        let health = MeshHealth::analyze(&mesh);
+        assert!(!health.is_watertight);
+        assert_eq!(health.total_edges, 0);
+        assert_eq!(health.component_count, 0);
+    }
+
+    #[test]
+    fn test_watertight_cube_health() {
+        let mut mesh = Mesh::new();
+        let v000 = mesh.add_vertex(0.0, 0.0, 0.0);
+        let v100 = mesh.add_vertex(10.0, 0.0, 0.0);
+        let v110 = mesh.add_vertex(10.0, 10.0, 0.0);
+        let v010 = mesh.add_vertex(0.0, 10.0, 0.0);
+        let v001 = mesh.add_vertex(0.0, 0.0, 10.0);
+        let v101 = mesh.add_vertex(10.0, 0.0, 10.0);
+        let v111 = mesh.add_vertex(10.0, 10.0, 10.0);
+        let v011 = mesh.add_vertex(0.0, 10.0, 10.0);
+
+        mesh.add_triangle(v000, v100, v110);
+        mesh.add_triangle(v000, v110, v010);
+        mesh.add_triangle(v001, v111, v101);
+        mesh.add_triangle(v001, v011, v111);
+        mesh.add_triangle(v000, v101, v100);
+        mesh.add_triangle(v000, v001, v101);
+        mesh.add_triangle(v010, v110, v111);
+        mesh.add_triangle(v010, v111, v011);
+        mesh.add_triangle(v000, v010, v011);
+        mesh.add_triangle(v000, v011, v001);
+        mesh.add_triangle(v100, v101, v111);
+        mesh.add_triangle(v100, v111, v110);
+
+        let health = MeshHealth::analyze(&mesh);
+        assert!(health.is_watertight);
+        assert_eq!(health.open_edges, 0);
+        assert_eq!(health.non_manifold_edges, 0);
+        assert_eq!(health.manifold_edges, 18);
+        assert_eq!(health.total_edges, 18);
+        assert_eq!(health.component_count, 1);
+        assert!(health.summary_line().contains("Manifold"));
+    }
+
+    #[test]
+    fn test_open_and_non_manifold_mesh() {
+        let mut mesh = Mesh::new();
+        let v0 = mesh.add_vertex(0.0, 0.0, 0.0);
+        let v1 = mesh.add_vertex(10.0, 0.0, 0.0);
+        let v2 = mesh.add_vertex(0.0, 10.0, 0.0);
+        let v3 = mesh.add_vertex(0.0, -10.0, 0.0);
+        let v4 = mesh.add_vertex(5.0, 5.0, 10.0);
+
+        // 3 triangles sharing edge (v0, v1) -> degree 3 non-manifold edge!
+        mesh.add_triangle(v0, v1, v2);
+        mesh.add_triangle(v0, v1, v3);
+        mesh.add_triangle(v0, v1, v4);
+
+        let health = MeshHealth::analyze(&mesh);
+        assert!(!health.is_watertight);
+        assert_eq!(health.non_manifold_edges, 1);
+        // remaining boundary edges: 2 per triangle = 6 open edges
+        assert_eq!(health.open_edges, 6);
+        assert!(health.summary_line().contains("Non-manifold"));
+        assert!(health.defect_description().contains("6 open edge(s)"));
+        assert!(health.defect_description().contains("1 non-manifold edge(s)"));
+    }
+}

@@ -148,3 +148,74 @@ fn test_cli_repair_medium() {
     assert!(output.status.success(), "CLI output: {:?}", output);
     assert!(threemf_path.exists());
 }
+
+#[test]
+fn test_cli_auto_heal_and_final_status() {
+    let dir = tempdir().expect("Failed to create tempdir");
+    let stl_path = dir.path().join("grid_auto.stl");
+    let threemf_path = dir.path().join("grid_auto.3mf");
+
+    create_synthetic_subdivided_plane_stl(&stl_path, 4);
+
+    let bin = env!("CARGO_BIN_EXE_stl23mf");
+    let output = Command::new(bin)
+        .arg(&stl_path)
+        .arg("-o")
+        .arg(&threemf_path)
+        .arg("--auto-heal")
+        .output()
+        .expect("Failed to execute stl23mf CLI");
+
+    assert!(output.status.success(), "CLI output: {:?}", output);
+    assert!(threemf_path.exists());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Status:"));
+}
+
+#[test]
+fn test_cli_non_interactive_flag() {
+    let dir = tempdir().expect("Failed to create tempdir");
+    let stl_path = dir.path().join("grid_non_inter.stl");
+    let threemf_path = dir.path().join("grid_non_inter.3mf");
+
+    // 18x18 grid has 72 boundary edges (> 64), so light repair won't cap it, leaving it non-manifold
+    create_synthetic_subdivided_plane_stl(&stl_path, 18);
+
+    let bin = env!("CARGO_BIN_EXE_stl23mf");
+    let output = Command::new(bin)
+        .arg(&stl_path)
+        .arg("-o")
+        .arg(&threemf_path)
+        .arg("--non-interactive")
+        .output()
+        .expect("Failed to execute stl23mf CLI");
+
+    assert!(output.status.success(), "CLI output: {:?}", output);
+    assert!(threemf_path.exists());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Status: Non-manifold"));
+}
+
+#[test]
+fn test_cli_verbosity_levels() {
+    let dir = tempdir().expect("Failed to create tempdir");
+    let stl_path = dir.path().join("grid_v.stl");
+    let threemf_path = dir.path().join("grid_v.3mf");
+
+    create_synthetic_subdivided_plane_stl(&stl_path, 4);
+
+    let bin = env!("CARGO_BIN_EXE_stl23mf");
+    let output = Command::new(bin)
+        .arg(&stl_path)
+        .arg("-o")
+        .arg(&threemf_path)
+        .arg("--non-interactive")
+        .arg("-vv")
+        .output()
+        .expect("Failed to execute stl23mf CLI");
+
+    assert!(output.status.success(), "CLI output: {:?}", output);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Initial bounding box:"));
+    assert!(stdout.contains("=== Final Mesh Topological Diagnostic ==="));
+}
