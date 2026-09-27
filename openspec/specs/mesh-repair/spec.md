@@ -29,7 +29,7 @@ The system SHALL detect and remove degenerate triangles from the mesh that have 
 - **THEN** the triangle is retained, ensuring that connected boundary edges remain closed and no artificial holes are created
 
 ### Requirement: Duplicate and Opposing Face Removal
-The system SHALL detect and eliminate duplicate triangle facets that share the identical set of three vertex indices after welding. If two facets share identical vertex indices with the same cyclic winding order (strict duplicate), the system SHALL discard the redundant facet. If two facets share identical vertex indices with opposite winding order (opposing / back-to-back zero-thickness faces), the system SHALL eliminate both opposing facets to heal non-manifold edge degrees toward manifold degree 2.
+The system SHALL detect and eliminate duplicate triangle facets that share the identical set of three vertex indices after welding. If two facets share identical vertex indices with the same cyclic winding order (strict duplicate), the system SHALL discard the redundant facet. If two facets share identical vertex indices with opposite winding order (opposing / back-to-back zero-thickness faces), the system SHALL eliminate both opposing facets to heal non-manifold edge degrees toward manifold degree 2. The detection and grouping of duplicate and opposing facets SHALL utilize parallel sorting and chunk processing to accelerate execution on multi-core systems while preserving deterministic facet selection.
 
 #### Scenario: Strict duplicate triangles removed
 - **WHEN** a mesh contains two or more triangles with identical vertex indices in the same cyclic winding order
@@ -62,7 +62,7 @@ The system SHALL identify closed planar boundary loops formed by open boundary e
 - **THEN** existing geometry is preserved without distortion and no artificial degeneracies are introduced
 
 ### Requirement: Normal Orientation Unification
-The system SHALL analyze the shared edges between adjacent triangles and reorient face vertex ordering (winding order) to ensure coherent outward-pointing normals across connected components. For closed watertight connected components, the system SHALL compute the signed volume and, if the signed volume is negative, flip all facet winding orders in the component to guarantee outward-pointing normals. For open components, the system SHALL verify orientation against extreme boundary vertices.
+The system SHALL analyze the shared edges between adjacent triangles and reorient face vertex ordering (winding order) to ensure coherent outward-pointing normals across connected components. For closed watertight connected components, the system SHALL compute the signed volume and, if the signed volume is negative, flip all facet winding orders in the component to guarantee outward-pointing normals. For open components, the system SHALL verify orientation against extreme boundary vertices. Signed volume calculations, centroid evaluations, and batch facet flipping SHALL be executed in parallel using thread-level data reductions across mesh triangles.
 
 #### Scenario: Inverted adjacent facet corrected
 - **WHEN** two connected triangles share an edge with conflicting winding orders
@@ -73,8 +73,30 @@ The system SHALL analyze the shared edges between adjacent triangles and reorien
 - **THEN** the system reverses the winding order of all triangles in the component so that the signed volume is positive and normals point outward
 
 ### Requirement: Repair Report Diagnostics
-The repair pipeline SHALL collect and return numerical diagnostic metrics detailing the operations performed (number of vertices welded, degenerate faces removed, duplicate faces removed, non-manifold internal faces removed, holes capped, and normals flipped).
+The repair pipeline SHALL collect and return numerical diagnostic metrics detailing the operations performed (number of vertices welded, degenerate faces removed, duplicate faces removed, non-manifold internal faces removed, holes capped, normals flipped, and triangles simplified).
 
 #### Scenario: Diagnostics recorded accurately
 - **WHEN** a repair pass completes
-- **THEN** a report containing vertex reduction count, degenerate face count, duplicate face count, internal face count, holes capped count, and flipped normal count is produced
+- **THEN** a report containing vertex reduction count, degenerate face count, duplicate face count, internal face count, holes capped count, flipped normal count, and simplified triangle count is produced
+
+### Requirement: Max Repair Profile
+The repair system SHALL provide a `max` repair profile (`RepairLevel::Max`). For meshes with more than 1,000,000 triangles, the system SHALL directly trigger QEM mesh simplification with the `extra-high` preset. For meshes with 1,000,000 triangles or fewer, the system SHALL first execute the `light` repair profile; if the mesh still contains non-manifold edges, residual boundary openings, or topological defects, the system SHALL automatically trigger QEM mesh simplification as a fallback repair mechanism.
+
+#### Scenario: Direct simplification for massive meshes
+- **WHEN** a mesh with more than 1,000,000 triangles is processed with `--repair max`
+- **THEN** the system triggers QEM simplification directly using the `extra-high` preset before finalizing
+
+#### Scenario: Fallback simplification on unresolved defects
+- **WHEN** a mesh with at most 1,000,000 triangles fails to heal fully under the `light` profile (leaving defects) under `--repair max`
+- **THEN** the system triggers QEM simplification as an automatic fallback
+
+#### Scenario: Light profile sufficiency bypasses simplification
+- **WHEN** a mesh with at most 1,000,000 triangles is successfully repaired to a clean manifold state by the initial `light` pass under `--repair max`
+- **THEN** the fallback simplification step is not executed
+
+### Requirement: Post-Simplification Realignment Pass
+Whenever a simplification pass is executed during repair, the system SHALL automatically apply a final `light` pipeline pass (vertex welding, degenerate cleanup, and normal unification) to the decimated mesh to guarantee aligned facet orientations and outward normal consistency.
+
+#### Scenario: Re-meshed object cleaned and oriented
+- **WHEN** a mesh undergoes QEM simplification
+- **THEN** a final pass welds coincident vertices and unifies facet normal winding outward

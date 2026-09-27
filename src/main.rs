@@ -4,7 +4,7 @@ use std::process;
 use clap::Parser;
 use stl23mf::batch::{BatchProcessor, StdinPrompt};
 use stl23mf::io::{load_mesh, write_3mf_to_file};
-use stl23mf::{RepairLevel, RepairPipeline};
+use stl23mf::{RepairLevel, RepairPipeline, SimplifyOptions, SimplifyPreset};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -25,13 +25,26 @@ struct Cli {
     #[arg(short, long)]
     force: bool,
 
-    /// Repair level to apply: none, light
+    /// Repair level to apply: none, light, max
     #[arg(short, long, default_value = "light", value_name = "LEVEL")]
     repair: String,
 
     /// Distance tolerance (epsilon) for vertex welding
     #[arg(long, default_value_t = 1e-4, value_name = "EPSILON")]
     weld_tolerance: f32,
+
+    /// Simplify mesh using Quadric Error Metrics with detail preset (extra-high, high, medium, low, extra-low)
+    #[arg(
+        long,
+        value_name = "PRESET",
+        num_args = 0..=1,
+        default_missing_value = "extra-high"
+    )]
+    simplify: Option<String>,
+
+    /// Target decimation percentage (0 to 100%)
+    #[arg(long, value_name = "PERCENT")]
+    decimate: Option<f32>,
 }
 
 fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
@@ -41,12 +54,30 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
 
     let level: RepairLevel = cli.repair.parse()?;
 
+    let simplify_opts = if cli.simplify.is_some() || cli.decimate.is_some() {
+        let preset = if let Some(ref p) = cli.simplify {
+            Some(p.parse::<SimplifyPreset>()?)
+        } else if cli.decimate.is_some() {
+            None
+        } else {
+            Some(SimplifyPreset::ExtraHigh)
+        };
+        Some(SimplifyOptions {
+            preset,
+            max_error: None,
+            decimate_ratio: cli.decimate,
+        })
+    } else {
+        None
+    };
+
     // Directory batch processing mode
     if cli.input.is_dir() {
         println!("Scanning directory: {}", cli.input.display());
         let processor = BatchProcessor::new(cli.input)
             .with_output_dir(cli.output)
             .with_repair(level, cli.weld_tolerance)
+            .with_simplify_options(simplify_opts)
             .with_force(cli.force);
 
         let mut prompt = StdinPrompt;
@@ -79,26 +110,47 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         mesh.triangle_count()
     );
 
-    if level != RepairLevel::None {
+    if level != RepairLevel::None || simplify_opts.is_some() {
         println!(
             "Applying mesh repair (level: {:?}, weld tolerance: {})...",
             level, cli.weld_tolerance
         );
-        let pipeline = RepairPipeline::new(level).with_weld_tolerance(cli.weld_tolerance);
+        let mut pipeline = RepairPipeline::new(level).with_weld_tolerance(cli.weld_tolerance);
+        if let Some(opts) = simplify_opts {
+            pipeline = pipeline.with_simplify_options(opts);
+        }
         let report = pipeline.apply(&mut mesh);
         let mut details = Vec::new();
-        details.push(format!("welded {} vertices (final: {})", report.vertices_welded, report.final_vertices));
+        details.push(format!(
+            "welded {} vertices (final: {})",
+            report.vertices_welded, report.final_vertices
+        ));
         if report.degenerate_faces_removed > 0 {
-            details.push(format!("removed {} degenerate faces", report.degenerate_faces_removed));
+            details.push(format!(
+                "removed {} degenerate faces",
+                report.degenerate_faces_removed
+            ));
         }
         if report.duplicate_faces_removed > 0 {
-            details.push(format!("removed {} duplicate faces", report.duplicate_faces_removed));
+            details.push(format!(
+                "removed {} duplicate faces",
+                report.duplicate_faces_removed
+            ));
         }
         if report.internal_faces_removed > 0 {
-            details.push(format!("removed {} internal faces", report.internal_faces_removed));
+            details.push(format!(
+                "removed {} internal faces",
+                report.internal_faces_removed
+            ));
         }
         if report.holes_capped > 0 {
             details.push(format!("capped {} holes", report.holes_capped));
+        }
+        if report.triangles_simplified > 0 {
+            details.push(format!(
+                "simplified {} triangles",
+                report.triangles_simplified
+            ));
         }
         details.push(format!("final triangles: {}", report.final_triangles));
         details.push(format!("flipped {} normals", report.normals_flipped));

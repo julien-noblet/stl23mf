@@ -5,7 +5,8 @@ use std::path::Path;
 use byteorder::{LittleEndian, ReadBytesExt};
 
 use crate::error::{Error, Result};
-use crate::mesh::Mesh;
+use crate::mesh::{Mesh, Triangle, Vertex};
+use rayon::prelude::*;
 
 pub fn read_stl_from_file<P: AsRef<Path>>(path: P) -> Result<Mesh> {
     let file = File::open(path)?;
@@ -60,13 +61,13 @@ pub fn read_binary_stl<R: Read + Seek>(reader: &mut R) -> Result<Mesh> {
     reader.seek(std::io::SeekFrom::Start(0))?;
 
     let mut header = [0u8; 80];
-    reader.read_exact(&mut header).map_err(|e| {
-        Error::Stl(format!("Failed to read 80-byte binary STL header: {}", e))
-    })?;
+    reader
+        .read_exact(&mut header)
+        .map_err(|e| Error::Stl(format!("Failed to read 80-byte binary STL header: {}", e)))?;
 
-    let triangle_count = reader.read_u32::<LittleEndian>().map_err(|e| {
-        Error::Stl(format!("Failed to read binary STL triangle count: {}", e))
-    })?;
+    let triangle_count = reader
+        .read_u32::<LittleEndian>()
+        .map_err(|e| Error::Stl(format!("Failed to read binary STL triangle count: {}", e)))?;
 
     // Check if file is truncated
     let current_pos = reader.stream_position()?;
@@ -83,37 +84,59 @@ pub fn read_binary_stl<R: Read + Seek>(reader: &mut R) -> Result<Mesh> {
 
     reader.seek(std::io::SeekFrom::Start(current_pos))?;
 
+    let mut data = vec![0u8; expected_bytes as usize];
+    reader
+        .read_exact(&mut data)
+        .map_err(|e| Error::Stl(format!("Failed to read binary STL triangle data: {}", e)))?;
+
+    const CHUNK_SIZE_FACETS: usize = 4096;
+    let chunk_size_bytes = CHUNK_SIZE_FACETS * 50;
+
+    let chunks: Vec<(Vec<Vertex>, Vec<Triangle>)> = data
+        .par_chunks(chunk_size_bytes)
+        .enumerate()
+        .map(|(chunk_idx, chunk_bytes)| {
+            let n_triangles = chunk_bytes.len() / 50;
+            let mut local_vertices = Vec::with_capacity(n_triangles * 3);
+            let mut local_triangles = Vec::with_capacity(n_triangles);
+            let base_vertex_idx = (chunk_idx * CHUNK_SIZE_FACETS * 3) as u32;
+
+            for (t_local, facet_bytes) in chunk_bytes.chunks_exact(50).enumerate() {
+                // Normal is at facet_bytes[0..12] (unused here)
+                // Vertex 1: bytes 12..24
+                let v1x = f32::from_le_bytes(facet_bytes[12..16].try_into().unwrap());
+                let v1y = f32::from_le_bytes(facet_bytes[16..20].try_into().unwrap());
+                let v1z = f32::from_le_bytes(facet_bytes[20..24].try_into().unwrap());
+
+                // Vertex 2: bytes 24..36
+                let v2x = f32::from_le_bytes(facet_bytes[24..28].try_into().unwrap());
+                let v2y = f32::from_le_bytes(facet_bytes[28..32].try_into().unwrap());
+                let v2z = f32::from_le_bytes(facet_bytes[32..36].try_into().unwrap());
+
+                // Vertex 3: bytes 36..48
+                let v3x = f32::from_le_bytes(facet_bytes[36..40].try_into().unwrap());
+                let v3y = f32::from_le_bytes(facet_bytes[40..44].try_into().unwrap());
+                let v3z = f32::from_le_bytes(facet_bytes[44..48].try_into().unwrap());
+
+                let v_idx = base_vertex_idx + (t_local as u32) * 3;
+                local_vertices.push(Vertex::new(v1x, v1y, v1z));
+                local_vertices.push(Vertex::new(v2x, v2y, v2z));
+                local_vertices.push(Vertex::new(v3x, v3y, v3z));
+
+                local_triangles.push(Triangle::new(v_idx, v_idx + 1, v_idx + 2));
+            }
+
+            (local_vertices, local_triangles)
+        })
+        .collect();
+
     let mut mesh = Mesh::new();
     mesh.vertices.reserve((triangle_count as usize) * 3);
     mesh.triangles.reserve(triangle_count as usize);
 
-    for _ in 0..triangle_count {
-        // Skip normal vector (3 * f32)
-        let _nx = reader.read_f32::<LittleEndian>()?;
-        let _ny = reader.read_f32::<LittleEndian>()?;
-        let _nz = reader.read_f32::<LittleEndian>()?;
-
-        // Read 3 vertices
-        let v1x = reader.read_f32::<LittleEndian>()?;
-        let v1y = reader.read_f32::<LittleEndian>()?;
-        let v1z = reader.read_f32::<LittleEndian>()?;
-
-        let v2x = reader.read_f32::<LittleEndian>()?;
-        let v2y = reader.read_f32::<LittleEndian>()?;
-        let v2z = reader.read_f32::<LittleEndian>()?;
-
-        let v3x = reader.read_f32::<LittleEndian>()?;
-        let v3y = reader.read_f32::<LittleEndian>()?;
-        let v3z = reader.read_f32::<LittleEndian>()?;
-
-        // Skip 2-byte attribute count
-        let _attr = reader.read_u16::<LittleEndian>()?;
-
-        let idx1 = mesh.add_vertex(v1x, v1y, v1z);
-        let idx2 = mesh.add_vertex(v2x, v2y, v2z);
-        let idx3 = mesh.add_vertex(v3x, v3y, v3z);
-
-        mesh.add_triangle(idx1, idx2, idx3);
+    for (v_part, t_part) in chunks {
+        mesh.vertices.extend(v_part);
+        mesh.triangles.extend(t_part);
     }
 
     Ok(mesh)
@@ -134,13 +157,22 @@ pub fn read_ascii_stl<R: Read + Seek>(reader: &mut R) -> Result<Mesh> {
             let parts: Vec<&str> = trimmed.split_whitespace().collect();
             if parts.len() >= 4 {
                 let x: f32 = parts[1].parse().map_err(|_| {
-                    Error::Stl(format!("Invalid x coordinate in vertex line: '{}'", trimmed))
+                    Error::Stl(format!(
+                        "Invalid x coordinate in vertex line: '{}'",
+                        trimmed
+                    ))
                 })?;
                 let y: f32 = parts[2].parse().map_err(|_| {
-                    Error::Stl(format!("Invalid y coordinate in vertex line: '{}'", trimmed))
+                    Error::Stl(format!(
+                        "Invalid y coordinate in vertex line: '{}'",
+                        trimmed
+                    ))
                 })?;
                 let z: f32 = parts[3].parse().map_err(|_| {
-                    Error::Stl(format!("Invalid z coordinate in vertex line: '{}'", trimmed))
+                    Error::Stl(format!(
+                        "Invalid z coordinate in vertex line: '{}'",
+                        trimmed
+                    ))
                 })?;
 
                 let idx = mesh.add_vertex(x, y, z);
@@ -171,7 +203,8 @@ mod tests {
         // 80 bytes header
         buf.extend_from_slice(&[b' '; 80]);
         // Number of triangles
-        buf.write_u32::<LittleEndian>(triangles.len() as u32).unwrap();
+        buf.write_u32::<LittleEndian>(triangles.len() as u32)
+            .unwrap();
 
         for &(v1, v2, v3) in triangles {
             // Normal
@@ -258,5 +291,39 @@ endsolid test_mesh
         let ascii_data = b"solid cube\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid cube\n";
         let mesh_ascii = read_stl_from_bytes(ascii_data).unwrap();
         assert_eq!(mesh_ascii.triangle_count(), 1);
+    }
+
+    #[test]
+    fn test_parallel_binary_stl_large_mesh_determinism() {
+        // Generate 10,000 synthetic triangles spanning multiple 4096-facet chunks
+        let num_triangles = 10_000;
+        let mut triangles = Vec::with_capacity(num_triangles);
+        for i in 0..num_triangles {
+            let base = i as f32;
+            let v1 = [base, 0.0, 0.0];
+            let v2 = [base + 1.0, 0.0, 0.0];
+            let v3 = [base, 1.0, 0.0];
+            triangles.push((v1, v2, v3));
+        }
+
+        let data = create_synthetic_binary_stl(&triangles);
+        let mesh = read_stl_from_bytes(&data).expect("Should parse multi-chunk binary STL");
+
+        assert_eq!(mesh.triangle_count(), num_triangles);
+        assert_eq!(mesh.vertex_count(), num_triangles * 3);
+
+        // Verify deterministic index and coordinate ordering
+        for i in 0..num_triangles {
+            let t = mesh.triangles[i];
+            let expected_base_v = (i * 3) as u32;
+            assert_eq!(t.v1, expected_base_v);
+            assert_eq!(t.v2, expected_base_v + 1);
+            assert_eq!(t.v3, expected_base_v + 2);
+
+            let base = i as f32;
+            assert_eq!(mesh.vertices[t.v1 as usize], Vertex::new(base, 0.0, 0.0));
+            assert_eq!(mesh.vertices[t.v2 as usize], Vertex::new(base + 1.0, 0.0, 0.0));
+            assert_eq!(mesh.vertices[t.v3 as usize], Vertex::new(base, 1.0, 0.0));
+        }
     }
 }

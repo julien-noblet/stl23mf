@@ -1,0 +1,19 @@
+stl23mf
+Copyright (C) 2026 Julien Noblet and contributors.
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This project incorporates and adapts algorithms from:
+- PrusaSlicer (https://github.com/prusa3d/PrusaSlicer, version 3.0.0-alpha)
+  Copyright (C) Prusa Research a.s.
+  Licensed under the GNU Affero General Public License v3.0 (AGPL-3.0).
+  Specifically:
+  - Quadric Edge Collapse decimation algorithm (`src/slic3r-biz-algorithms/src/Slic3r/Biz/Algorithms/QuadricEdgeCollapse.cpp`)
+  - Detail level presets and simplification configuration (`src/slic3r-shared/src/Slic3r/App/Plater/SimplifyGizmo.cpp`)
+
+Scientific research and inspirations:
+- Michael Garland and Paul S. Heckbert, "Surface Simplification Using Quadric Error Metrics", ACM SIGGRAPH 1997.
+- Sven Forstmann, "Fast Quadric Mesh Simplification".

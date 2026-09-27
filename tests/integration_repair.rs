@@ -123,7 +123,10 @@ fn test_end_to_end_composite_repair_and_export() {
     assert_eq!(report.duplicate_faces_removed, 3); // 1 duplicate + 2 opposing
     assert_eq!(report.holes_capped, 1); // Capped top face (+2 triangles)
     assert_eq!(report.final_triangles, 12);
-    assert!(report.normals_flipped > 0, "Inverted shell must be flipped outward");
+    assert!(
+        report.normals_flipped > 0,
+        "Inverted shell must be flipped outward"
+    );
 
     // Write to 3MF and read back
     write_3mf_to_file(&output_3mf, &mesh).expect("Write 3MF");

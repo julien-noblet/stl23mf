@@ -1,7 +1,10 @@
 use std::collections::HashMap;
+use std::fmt::Write as FmtWrite;
 use std::fs::File;
 use std::io::{Cursor, Read, Seek, Write};
 use std::path::Path;
+
+use rayon::prelude::*;
 
 use quick_xml::events::Event;
 use quick_xml::Reader as XmlReader;
@@ -37,8 +40,7 @@ pub fn write_3mf_to_bytes(mesh: &Mesh) -> Result<Vec<u8>> {
 
 pub fn write_3mf<W: Write + Seek>(writer: W, mesh: &Mesh) -> Result<()> {
     let mut zip = ZipWriter::new(writer);
-    let options = SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated);
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
 
     // 1. [Content_Types].xml
     zip.start_file("[Content_Types].xml", options)?;
@@ -58,26 +60,49 @@ pub fn write_3mf<W: Write + Seek>(writer: W, mesh: &Mesh) -> Result<()> {
 }
 
 fn generate_model_xml(mesh: &Mesh) -> String {
-    let mut xml = String::with_capacity(1024 + mesh.vertices.len() * 40 + mesh.triangles.len() * 40);
+    const CHUNK_SIZE: usize = 20_000;
+
+    let vertex_chunks: Vec<String> = mesh
+        .vertices
+        .par_chunks(CHUNK_SIZE)
+        .map(|chunk| {
+            let mut buf = String::with_capacity(chunk.len() * 45);
+            for v in chunk {
+                let _ = writeln!(buf, "          <vertex x=\"{}\" y=\"{}\" z=\"{}\"/>", v.x, v.y, v.z);
+            }
+            buf
+        })
+        .collect();
+
+    let triangle_chunks: Vec<String> = mesh
+        .triangles
+        .par_chunks(CHUNK_SIZE)
+        .map(|chunk| {
+            let mut buf = String::with_capacity(chunk.len() * 45);
+            for t in chunk {
+                let _ = writeln!(buf, "          <triangle v1=\"{}\" v2=\"{}\" v3=\"{}\"/>", t.v1, t.v2, t.v3);
+            }
+            buf
+        })
+        .collect();
+
+    let mut xml =
+        String::with_capacity(1024 + mesh.vertices.len() * 45 + mesh.triangles.len() * 45);
     xml.push_str(r#"<?xml version="1.0" encoding="UTF-8"?>"#);
     xml.push('\n');
     xml.push_str(r#"<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">"#);
-    xml.push_str("\n  <resources>\n    <object id=\"1\" type=\"model\">\n      <mesh>\n        <vertices>\n");
+    xml.push_str(
+        "\n  <resources>\n    <object id=\"1\" type=\"model\">\n      <mesh>\n        <vertices>\n",
+    );
 
-    for v in &mesh.vertices {
-        xml.push_str(&format!(
-            "          <vertex x=\"{}\" y=\"{}\" z=\"{}\"/>\n",
-            v.x, v.y, v.z
-        ));
+    for chunk in vertex_chunks {
+        xml.push_str(&chunk);
     }
 
     xml.push_str("        </vertices>\n        <triangles>\n");
 
-    for t in &mesh.triangles {
-        xml.push_str(&format!(
-            "          <triangle v1=\"{}\" v2=\"{}\" v3=\"{}\"/>\n",
-            t.v1, t.v2, t.v3
-        ));
+    for chunk in triangle_chunks {
+        xml.push_str(&chunk);
     }
 
     xml.push_str("        </triangles>\n      </mesh>\n    </object>\n  </resources>\n");
@@ -97,9 +122,8 @@ pub fn read_3mf_from_bytes(bytes: &[u8]) -> Result<Mesh> {
 }
 
 pub fn read_3mf<R: Read + Seek>(reader: R) -> Result<Mesh> {
-    let mut archive = ZipArchive::new(reader).map_err(|e| {
-        Error::ThreeMf(format!("Invalid or corrupted 3MF ZIP archive: {}", e))
-    })?;
+    let mut archive = ZipArchive::new(reader)
+        .map_err(|e| Error::ThreeMf(format!("Invalid or corrupted 3MF ZIP archive: {}", e)))?;
 
     let model_path = locate_model_path(&mut archive)?;
     let mut model_file = archive.by_name(&model_path).map_err(|e| {
@@ -158,7 +182,9 @@ fn extract_model_target_from_rels(xml: &str) -> Option<String> {
 
     loop {
         match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) if e.name().as_ref() == b"Relationship" => {
+            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e))
+                if e.name().as_ref() == b"Relationship" =>
+            {
                 let mut is_model = false;
                 let mut target = None;
 
@@ -208,7 +234,8 @@ pub fn parse_model_xml(xml: &str) -> Result<Mesh> {
                     let mut id = None;
                     for attr in e.attributes().flatten() {
                         if attr.key.as_ref() == b"id" {
-                            if let Ok(id_val) = String::from_utf8_lossy(&attr.value).parse::<u32>() {
+                            if let Ok(id_val) = String::from_utf8_lossy(&attr.value).parse::<u32>()
+                            {
                                 id = Some(id_val);
                             }
                         }
@@ -262,7 +289,8 @@ pub fn parse_model_xml(xml: &str) -> Result<Mesh> {
                 b"item" => {
                     for attr in e.attributes().flatten() {
                         if attr.key.as_ref() == b"objectid" {
-                            if let Ok(id_val) = String::from_utf8_lossy(&attr.value).parse::<u32>() {
+                            if let Ok(id_val) = String::from_utf8_lossy(&attr.value).parse::<u32>()
+                            {
                                 build_items.push(id_val);
                             }
                         }
@@ -339,7 +367,9 @@ mod tests {
         assert!(archive.by_name("[Content_Types].xml").is_ok());
         assert!(archive.by_name("_rels/.rels").is_ok());
 
-        let mut model_file = archive.by_name("3D/3dmodel.model").expect("3D/3dmodel.model must exist");
+        let mut model_file = archive
+            .by_name("3D/3dmodel.model")
+            .expect("3D/3dmodel.model must exist");
         let mut model_content = String::new();
         model_file.read_to_string(&mut model_content).unwrap();
 

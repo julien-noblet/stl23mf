@@ -1,4 +1,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use rayon::prelude::*;
 
 use crate::mesh::Mesh;
 
@@ -6,13 +9,20 @@ use crate::mesh::Mesh;
 /// Returns the number of degenerate faces removed.
 pub fn remove_degenerate_faces(mesh: &mut Mesh) -> usize {
     let initial_count = mesh.triangles.len();
+    if initial_count == 0 {
+        return 0;
+    }
 
-    mesh.triangles.retain(|t| {
-        // Collapsed vertex indices (topologically invalid elements with < 3 distinct vertices)
-        t.v1 != t.v2 && t.v2 != t.v3 && t.v3 != t.v1
-    });
+    let kept_triangles: Vec<crate::mesh::Triangle> = mesh
+        .triangles
+        .par_iter()
+        .copied()
+        .filter(|t| t.v1 != t.v2 && t.v2 != t.v3 && t.v3 != t.v1)
+        .collect();
 
-    initial_count - mesh.triangles.len()
+    let removed = initial_count - kept_triangles.len();
+    mesh.triangles = kept_triangles;
+    removed
 }
 
 /// Removes duplicate triangles and opposing back-to-back triangle pairs.
@@ -28,46 +38,73 @@ pub fn remove_duplicate_faces(mesh: &mut Mesh) -> usize {
         return 0;
     }
 
-    // Canonical key: (min, mid, max) -> (Vec<forward_indices>, Vec<reverse_indices>)
-    let mut face_groups: HashMap<(u32, u32, u32), (Vec<usize>, Vec<usize>)> = HashMap::new();
-
-    for (t_idx, tri) in mesh.triangles.iter().enumerate() {
-        if tri.v1 == tri.v2 || tri.v2 == tri.v3 || tri.v3 == tri.v1 {
-            continue;
-        }
-
-        let mut sorted = [tri.v1, tri.v2, tri.v3];
-        sorted.sort_unstable();
-        let (u1, u2, u3) = (sorted[0], sorted[1], sorted[2]);
-
-        // Check if winding order matches canonical cycle (u1 -> u2 -> u3)
-        let is_forward = (tri.v1 == u1 && tri.v2 == u2 && tri.v3 == u3)
-            || (tri.v1 == u2 && tri.v2 == u3 && tri.v3 == u1)
-            || (tri.v1 == u3 && tri.v2 == u1 && tri.v3 == u2);
-
-        let entry = face_groups.entry((u1, u2, u3)).or_default();
-        if is_forward {
-            entry.0.push(t_idx);
-        } else {
-            entry.1.push(t_idx);
-        }
+    #[derive(Clone, Copy)]
+    struct FaceEntry {
+        key: (u32, u32, u32),
+        t_idx: usize,
+        is_forward: bool,
     }
 
-    let mut to_remove = vec![false; mesh.triangles.len()];
-    let mut removed_count = 0;
+    let mut entries: Vec<FaceEntry> = mesh
+        .triangles
+        .par_iter()
+        .enumerate()
+        .filter_map(|(t_idx, tri)| {
+            if tri.v1 == tri.v2 || tri.v2 == tri.v3 || tri.v3 == tri.v1 {
+                return None;
+            }
 
-    for (_key, (forward, reverse)) in face_groups {
+            let mut sorted = [tri.v1, tri.v2, tri.v3];
+            sorted.sort_unstable();
+            let (u1, u2, u3) = (sorted[0], sorted[1], sorted[2]);
+
+            // Check if winding order matches canonical cycle (u1 -> u2 -> u3)
+            let is_forward = (tri.v1 == u1 && tri.v2 == u2 && tri.v3 == u3)
+                || (tri.v1 == u2 && tri.v2 == u3 && tri.v3 == u1)
+                || (tri.v1 == u3 && tri.v2 == u1 && tri.v3 == u2);
+
+            Some(FaceEntry {
+                key: (u1, u2, u3),
+                t_idx,
+                is_forward,
+            })
+        })
+        .collect();
+
+    if entries.is_empty() {
+        return 0;
+    }
+
+    // Sort in parallel by canonical key, then original index to preserve deterministic order
+    entries.par_sort_unstable_by(|a, b| a.key.cmp(&b.key).then_with(|| a.t_idx.cmp(&b.t_idx)));
+
+    let to_remove: Vec<AtomicBool> = (0..mesh.triangles.len())
+        .map(|_| AtomicBool::new(false))
+        .collect();
+
+    let groups: Vec<&[FaceEntry]> = entries.chunk_by(|a, b| a.key == b.key).collect();
+
+    groups.into_par_iter().for_each(|group| {
+        let mut forward = Vec::new();
+        let mut reverse = Vec::new();
+
+        for entry in group {
+            if entry.is_forward {
+                forward.push(entry.t_idx);
+            } else {
+                reverse.push(entry.t_idx);
+            }
+        }
+
         // Redundant duplicates in the same direction: keep at most one
         if forward.len() > 1 {
             for &idx in &forward[1..] {
-                to_remove[idx] = true;
-                removed_count += 1;
+                to_remove[idx].store(true, Ordering::Relaxed);
             }
         }
         if reverse.len() > 1 {
             for &idx in &reverse[1..] {
-                to_remove[idx] = true;
-                removed_count += 1;
+                to_remove[idx].store(true, Ordering::Relaxed);
             }
         }
 
@@ -75,31 +112,26 @@ pub fn remove_duplicate_faces(mesh: &mut Mesh) -> usize {
         let surviving_fwd = !forward.is_empty();
         let surviving_rev = !reverse.is_empty();
         if surviving_fwd && surviving_rev {
-            // Remove the remaining canonical forward face and reverse face
-            let fwd_idx = forward[0];
-            let rev_idx = reverse[0];
-            if !to_remove[fwd_idx] {
-                to_remove[fwd_idx] = true;
-                removed_count += 1;
-            }
-            if !to_remove[rev_idx] {
-                to_remove[rev_idx] = true;
-                removed_count += 1;
-            }
+            to_remove[forward[0]].store(true, Ordering::Relaxed);
+            to_remove[reverse[0]].store(true, Ordering::Relaxed);
         }
-    }
-
-    if removed_count == 0 {
-        return 0;
-    }
-
-    let mut idx = 0;
-    mesh.triangles.retain(|_| {
-        let keep = !to_remove[idx];
-        idx += 1;
-        keep
     });
 
+    let kept_triangles: Vec<crate::mesh::Triangle> = mesh
+        .triangles
+        .par_iter()
+        .enumerate()
+        .filter_map(|(idx, &tri)| {
+            if to_remove[idx].load(Ordering::Relaxed) {
+                None
+            } else {
+                Some(tri)
+            }
+        })
+        .collect();
+
+    let removed_count = mesh.triangles.len() - kept_triangles.len();
+    mesh.triangles = kept_triangles;
     removed_count
 }
 
@@ -131,11 +163,7 @@ pub fn cap_boundary_holes(mesh: &mut Mesh, max_loop_size: usize) -> usize {
     // Step 2: Collect boundary directed edges (edges appearing in exactly 1 triangle)
     let mut outgoing: HashMap<u32, Vec<u32>> = HashMap::new();
     for tri in &mesh.triangles {
-        let directed_edges = [
-            (tri.v1, tri.v2),
-            (tri.v2, tri.v3),
-            (tri.v3, tri.v1),
-        ];
+        let directed_edges = [(tri.v1, tri.v2), (tri.v2, tri.v3), (tri.v3, tri.v1)];
         for (u, v) in directed_edges {
             let canon = (u.min(v), u.max(v));
             if edge_counts.get(&canon) == Some(&1) {

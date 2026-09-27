@@ -7,7 +7,7 @@ Provides a command-line interface for converting input 3D mesh files into output
 ## Requirements
 
 ### Requirement: Command-line file conversion
-The CLI tool SHALL accept an input file argument and an output file argument (or deduce the output name by replacing extension with `.3mf`), convert the model, and write the 3MF archive. By default, the CLI SHALL apply light mesh repair unless `--repair none` is specified.
+The CLI tool SHALL accept an input file argument and an output file argument (or deduce the output name by replacing extension with `.3mf`), convert the model, and write the 3MF archive. By default, the CLI SHALL apply light mesh repair unless `--repair none` or `--repair max` is specified. The `--repair` argument SHALL accept `none`, `light`, or `max`.
 
 #### Scenario: Basic conversion invocation
 - **WHEN** the user executes `stl23mf input.stl -o output.3mf` without specifying `--repair`
@@ -25,9 +25,28 @@ The CLI tool SHALL accept an input file argument and an output file argument (or
 - **WHEN** the user runs `stl23mf model.stl -o repaired.3mf --repair light`
 - **THEN** the application runs the specified repair pipeline, logs the repair metrics, and outputs the repaired 3MF model
 
+#### Scenario: Conversion with repair max flag
+- **WHEN** the user runs `stl23mf model.stl -o repaired.3mf --repair max`
+- **THEN** the application executes the `max` repair pipeline, executing QEM simplification if needed, and writes the repaired model
+
 #### Scenario: Input file not found
 - **WHEN** the user specifies a non-existent input file path
 - **THEN** the CLI outputs a descriptive error message to stderr and terminates with a non-zero exit code
+
+### Requirement: Mesh Simplification CLI Options
+The CLI tool SHALL accept an optional `--simplify` argument (taking an optional preset value defaulting to `extra-high`, with valid choices: `extra-high`, `high`, `medium`, `low`, `extra-low`) and an optional `--decimate` argument (taking an integer or float percentage between 0 and 100) to explicitly request mesh simplification during conversion.
+
+#### Scenario: Simplification flag with default preset
+- **WHEN** the user executes `stl23mf model.stl --simplify`
+- **THEN** the application simplifies the mesh using the `extra-high` preset and writes the output
+
+#### Scenario: Simplification flag with explicit preset
+- **WHEN** the user executes `stl23mf model.stl --simplify high`
+- **THEN** the application simplifies the mesh using the `high` preset tolerance
+
+#### Scenario: Decimation percentage flag
+- **WHEN** the user executes `stl23mf model.stl --decimate 40`
+- **THEN** the application simplifies the mesh targeting a 40% reduction in triangle count
 
 ### Requirement: Directory batch processing
 When the input argument is a directory, the CLI SHALL enter batch processing mode, recursively scanning all entries without following symbolic links. For each STL or 3MF file found, it SHALL convert and repair the mesh and write a `.3mf` file. Unhandled files SHALL be copied to the destination preserving relative subdirectories if an output directory is specified, or left untouched if no output directory is specified. If a target file already exists, the application SHALL prompt the user for confirmation unless `--force` (or `-f`) is specified. Upon completion, the application SHALL print a summary table detailing processed files, sizes, actions, and repair statistics.

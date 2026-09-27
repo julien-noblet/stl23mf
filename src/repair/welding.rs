@@ -1,4 +1,7 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use rayon::prelude::*;
 
 use crate::mesh::Mesh;
 
@@ -55,12 +58,12 @@ pub fn weld_vertices(mesh: &mut Mesh, epsilon: f32) -> usize {
         }
     }
 
-    // Remap all triangles
-    for tri in &mut mesh.triangles {
+    // Remap all triangles in parallel
+    mesh.triangles.par_iter_mut().for_each(|tri| {
         tri.v1 = vertex_remap[tri.v1 as usize];
         tri.v2 = vertex_remap[tri.v2 as usize];
         tri.v3 = vertex_remap[tri.v3 as usize];
-    }
+    });
 
     welded_count
 }
@@ -69,24 +72,27 @@ pub fn weld_vertices(mesh: &mut Mesh, epsilon: f32) -> usize {
 /// and updates triangle indices accordingly.
 /// Returns the number of orphaned vertices removed.
 pub fn compact_vertices(mesh: &mut Mesh) -> usize {
-    let mut referenced = vec![false; mesh.vertices.len()];
-    for tri in &mesh.triangles {
-        if let Some(r) = referenced.get_mut(tri.v1 as usize) {
-            *r = true;
+    let referenced: Vec<AtomicBool> = (0..mesh.vertices.len())
+        .map(|_| AtomicBool::new(false))
+        .collect();
+
+    mesh.triangles.par_iter().for_each(|tri| {
+        if let Some(r) = referenced.get(tri.v1 as usize) {
+            r.store(true, Ordering::Relaxed);
         }
-        if let Some(r) = referenced.get_mut(tri.v2 as usize) {
-            *r = true;
+        if let Some(r) = referenced.get(tri.v2 as usize) {
+            r.store(true, Ordering::Relaxed);
         }
-        if let Some(r) = referenced.get_mut(tri.v3 as usize) {
-            *r = true;
+        if let Some(r) = referenced.get(tri.v3 as usize) {
+            r.store(true, Ordering::Relaxed);
         }
-    }
+    });
 
     let mut new_vertices = Vec::new();
     let mut index_map: Vec<Option<u32>> = vec![None; mesh.vertices.len()];
 
-    for (old_idx, &is_ref) in referenced.iter().enumerate() {
-        if is_ref {
+    for (old_idx, is_ref) in referenced.iter().enumerate() {
+        if is_ref.load(Ordering::Relaxed) {
             let new_idx = new_vertices.len() as u32;
             new_vertices.push(mesh.vertices[old_idx]);
             index_map[old_idx] = Some(new_idx);
@@ -96,11 +102,11 @@ pub fn compact_vertices(mesh: &mut Mesh) -> usize {
     let removed_count = mesh.vertices.len() - new_vertices.len();
     mesh.vertices = new_vertices;
 
-    for tri in &mut mesh.triangles {
+    mesh.triangles.par_iter_mut().for_each(|tri| {
         tri.v1 = index_map[tri.v1 as usize].unwrap_or(0);
         tri.v2 = index_map[tri.v2 as usize].unwrap_or(0);
         tri.v3 = index_map[tri.v3 as usize].unwrap_or(0);
-    }
+    });
 
     removed_count
 }

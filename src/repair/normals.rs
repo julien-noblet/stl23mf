@@ -1,5 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 
+use rayon::prelude::*;
+
 use crate::mesh::Mesh;
 
 /// Reorients triangles in `mesh` so that adjacent triangles sharing an edge have consistent winding orders.
@@ -60,11 +62,7 @@ pub fn unify_normals(mesh: &mut Mesh) -> usize {
 
             let curr_edges = {
                 let tri = &mesh.triangles[curr];
-                [
-                    (tri.v1, tri.v2),
-                    (tri.v2, tri.v3),
-                    (tri.v3, tri.v1),
-                ]
+                [(tri.v1, tri.v2), (tri.v2, tri.v3), (tri.v3, tri.v1)]
             };
 
             for &(nbr, edge, _) in &face_adj[curr] {
@@ -85,11 +83,7 @@ pub fn unify_normals(mesh: &mut Mesh) -> usize {
                 // Check how nbr traverses `edge`
                 let nbr_edges = {
                     let tri = &mesh.triangles[nbr];
-                    [
-                        (tri.v1, tri.v2),
-                        (tri.v2, tri.v3),
-                        (tri.v3, tri.v1),
-                    ]
+                    [(tri.v1, tri.v2), (tri.v2, tri.v3), (tri.v3, tri.v1)]
                 };
 
                 let nbr_direction = nbr_edges.iter().find_map(|&(u, v)| {
@@ -156,17 +150,19 @@ pub fn unify_normals(mesh: &mut Mesh) -> usize {
 }
 
 fn calculate_signed_volume(mesh: &Mesh, component: &[usize]) -> f64 {
-    let mut vol = 0.0f64;
-    for &t_idx in component {
-        let tri = &mesh.triangles[t_idx];
-        let v1 = mesh.vertices[tri.v1 as usize];
-        let v2 = mesh.vertices[tri.v2 as usize];
-        let v3 = mesh.vertices[tri.v3 as usize];
-        let cross_x = (v2.y as f64) * (v3.z as f64) - (v2.z as f64) * (v3.y as f64);
-        let cross_y = (v2.z as f64) * (v3.x as f64) - (v2.x as f64) * (v3.z as f64);
-        let cross_z = (v2.x as f64) * (v3.y as f64) - (v2.y as f64) * (v3.x as f64);
-        vol += (v1.x as f64) * cross_x + (v1.y as f64) * cross_y + (v1.z as f64) * cross_z;
-    }
+    let vol: f64 = component
+        .par_iter()
+        .map(|&t_idx| {
+            let tri = &mesh.triangles[t_idx];
+            let v1 = mesh.vertices[tri.v1 as usize];
+            let v2 = mesh.vertices[tri.v2 as usize];
+            let v3 = mesh.vertices[tri.v3 as usize];
+            let cross_x = (v2.y as f64) * (v3.z as f64) - (v2.z as f64) * (v3.y as f64);
+            let cross_y = (v2.z as f64) * (v3.x as f64) - (v2.x as f64) * (v3.z as f64);
+            let cross_z = (v2.x as f64) * (v3.y as f64) - (v2.y as f64) * (v3.x as f64);
+            (v1.x as f64) * cross_x + (v1.y as f64) * cross_y + (v1.z as f64) * cross_z
+        })
+        .sum();
     vol / 6.0
 }
 
@@ -175,84 +171,97 @@ fn should_flip_open_component(mesh: &Mesh, component: &[usize]) -> bool {
         return false;
     }
 
-    // Compute centroid of component vertices
-    let mut cx = 0.0f64;
-    let mut cy = 0.0f64;
-    let mut cz = 0.0f64;
-    let mut vert_count = 0usize;
-
-    for &t_idx in component {
-        let tri = &mesh.triangles[t_idx];
-        for &v_idx in &[tri.v1, tri.v2, tri.v3] {
-            let v = mesh.vertices[v_idx as usize];
-            cx += v.x as f64;
-            cy += v.y as f64;
-            cz += v.z as f64;
-            vert_count += 1;
-        }
-    }
+    // Compute centroid of component vertices in parallel
+    let (sum_x, sum_y, sum_z, vert_count) = component
+        .par_iter()
+        .map(|&t_idx| {
+            let tri = &mesh.triangles[t_idx];
+            let mut sx = 0.0f64;
+            let mut sy = 0.0f64;
+            let mut sz = 0.0f64;
+            for &v_idx in &[tri.v1, tri.v2, tri.v3] {
+                let v = mesh.vertices[v_idx as usize];
+                sx += v.x as f64;
+                sy += v.y as f64;
+                sz += v.z as f64;
+            }
+            (sx, sy, sz, 3usize)
+        })
+        .reduce(
+            || (0.0, 0.0, 0.0, 0),
+            |a, b| (a.0 + b.0, a.1 + b.1, a.2 + b.2, a.3 + b.3),
+        );
 
     if vert_count == 0 {
         return false;
     }
 
-    cx /= vert_count as f64;
-    cy /= vert_count as f64;
-    cz /= vert_count as f64;
+    let cx = sum_x / vert_count as f64;
+    let cy = sum_y / vert_count as f64;
+    let cz = sum_z / vert_count as f64;
 
-    // Find the vertex furthest from the centroid
-    let mut max_dist_sq = -1.0f64;
-    let mut furthest_vert = 0u32;
-    let mut furthest_vec = [0.0f64; 3];
-
-    for &t_idx in component {
-        let tri = &mesh.triangles[t_idx];
-        for &v_idx in &[tri.v1, tri.v2, tri.v3] {
+    // Find the vertex furthest from the centroid in parallel
+    let opt_furthest = component
+        .par_iter()
+        .flat_map_iter(|&t_idx| {
+            let tri = &mesh.triangles[t_idx];
+            [tri.v1, tri.v2, tri.v3]
+        })
+        .map(|v_idx| {
             let v = mesh.vertices[v_idx as usize];
             let dx = (v.x as f64) - cx;
             let dy = (v.y as f64) - cy;
             let dz = (v.z as f64) - cz;
             let dist_sq = dx * dx + dy * dy + dz * dz;
-            if dist_sq > max_dist_sq {
-                max_dist_sq = dist_sq;
-                furthest_vert = v_idx;
-                furthest_vec = [dx, dy, dz];
-            }
-        }
-    }
+            (dist_sq, v_idx, [dx, dy, dz])
+        })
+        .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
 
-    // Outward normal test on triangles incident to furthest_vert
-    let mut best_dot = 0.0f64;
-    let mut max_abs_dot = 0.0f64;
+    let (furthest_vert, furthest_vec) = match opt_furthest {
+        Some((_, v_idx, vec)) => (v_idx, vec),
+        None => return false,
+    };
 
-    for &t_idx in component {
-        let tri = &mesh.triangles[t_idx];
-        if tri.v1 == furthest_vert || tri.v2 == furthest_vert || tri.v3 == furthest_vert {
-            let v1 = mesh.vertices[tri.v1 as usize];
-            let v2 = mesh.vertices[tri.v2 as usize];
-            let v3 = mesh.vertices[tri.v3 as usize];
-            let e1 = [
-                (v2.x - v1.x) as f64,
-                (v2.y - v1.y) as f64,
-                (v2.z - v1.z) as f64,
-            ];
-            let e2 = [
-                (v3.x - v1.x) as f64,
-                (v3.y - v1.y) as f64,
-                (v3.z - v1.z) as f64,
-            ];
-            let n = [
-                e1[1] * e2[2] - e1[2] * e2[1],
-                e1[2] * e2[0] - e1[0] * e2[2],
-                e1[0] * e2[1] - e1[1] * e2[0],
-            ];
-            let dot = n[0] * furthest_vec[0] + n[1] * furthest_vec[1] + n[2] * furthest_vec[2];
-            if dot.abs() > max_abs_dot {
-                max_abs_dot = dot.abs();
-                best_dot = dot;
+    // Outward normal test on triangles incident to furthest_vert in parallel
+    let (best_dot, _max_abs_dot) = component
+        .par_iter()
+        .filter_map(|&t_idx| {
+            let tri = &mesh.triangles[t_idx];
+            if tri.v1 == furthest_vert || tri.v2 == furthest_vert || tri.v3 == furthest_vert {
+                let v1 = mesh.vertices[tri.v1 as usize];
+                let v2 = mesh.vertices[tri.v2 as usize];
+                let v3 = mesh.vertices[tri.v3 as usize];
+                let e1 = [
+                    (v2.x - v1.x) as f64,
+                    (v2.y - v1.y) as f64,
+                    (v2.z - v1.z) as f64,
+                ];
+                let e2 = [
+                    (v3.x - v1.x) as f64,
+                    (v3.y - v1.y) as f64,
+                    (v3.z - v1.z) as f64,
+                ];
+                let n = [
+                    e1[1] * e2[2] - e1[2] * e2[1],
+                    e1[2] * e2[0] - e1[0] * e2[2],
+                    e1[0] * e2[1] - e1[1] * e2[0],
+                ];
+                let dot = n[0] * furthest_vec[0] + n[1] * furthest_vec[1] + n[2] * furthest_vec[2];
+                Some((dot, dot.abs()))
+            } else {
+                None
             }
-        }
-    }
+        })
+        .reduce(
+            || (0.0, 0.0),
+            |best, item| {
+                if item.1 > best.1 {
+                    item
+                } else {
+                    best
+                }
+            },
+        );
 
     best_dot < -1e-5
 }
@@ -288,10 +297,8 @@ mod tests {
         let t1 = &mesh.triangles[0];
         let t2 = &mesh.triangles[1];
 
-        let t1_has_2_to_0 = [(t1.v1, t1.v2), (t1.v2, t1.v3), (t1.v3, t1.v1)]
-            .contains(&(v2, v0));
-        let t2_has_0_to_2 = [(t2.v1, t2.v2), (t2.v2, t2.v3), (t2.v3, t2.v1)]
-            .contains(&(v0, v2));
+        let t1_has_2_to_0 = [(t1.v1, t1.v2), (t1.v2, t1.v3), (t1.v3, t1.v1)].contains(&(v2, v0));
+        let t2_has_0_to_2 = [(t2.v1, t2.v2), (t2.v2, t2.v3), (t2.v3, t2.v1)].contains(&(v0, v2));
 
         assert!(t1_has_2_to_0);
         assert!(t2_has_0_to_2);
@@ -324,13 +331,21 @@ mod tests {
         mesh.add_triangle(v1, v5, v6);
 
         let initial_vol = calculate_signed_volume(&mesh, &(0..12).collect::<Vec<_>>());
-        assert!(initial_vol < -0.9, "Initial volume must be negative: {}", initial_vol);
+        assert!(
+            initial_vol < -0.9,
+            "Initial volume must be negative: {}",
+            initial_vol
+        );
 
         let flipped = unify_normals(&mut mesh);
         assert_eq!(flipped, 12);
 
         let final_vol = calculate_signed_volume(&mesh, &(0..12).collect::<Vec<_>>());
-        assert!(final_vol > 0.9, "Final volume must be positive (outward): {}", final_vol);
+        assert!(
+            final_vol > 0.9,
+            "Final volume must be positive (outward): {}",
+            final_vol
+        );
     }
 
     #[test]

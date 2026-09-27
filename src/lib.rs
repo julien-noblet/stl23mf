@@ -9,4 +9,6 @@ pub use batch::{
 };
 pub use error::{Error, Result};
 pub use mesh::{Mesh, Triangle, Vertex};
-pub use repair::{RepairLevel, RepairPipeline, RepairReport};
+pub use repair::{
+    simplify_mesh, RepairLevel, RepairPipeline, RepairReport, SimplifyOptions, SimplifyPreset,
+};

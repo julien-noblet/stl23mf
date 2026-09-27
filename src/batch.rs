@@ -227,9 +227,9 @@ pub fn scan_directory<P: AsRef<std::path::Path>>(
             Ok(e) => e,
             Err(e) => {
                 let msg = e.to_string();
-                return Err(e.into_io_error().unwrap_or_else(|| {
-                    std::io::Error::new(std::io::ErrorKind::Other, msg)
-                }));
+                return Err(e
+                    .into_io_error()
+                    .unwrap_or_else(|| std::io::Error::new(std::io::ErrorKind::Other, msg)));
             }
         };
 
@@ -248,10 +248,7 @@ pub fn scan_directory<P: AsRef<std::path::Path>>(
                 }
             }
 
-            let rel = path
-                .strip_prefix(root)
-                .unwrap_or(path)
-                .to_path_buf();
+            let rel = path.strip_prefix(root).unwrap_or(path).to_path_buf();
 
             entries.push(ScannedEntry {
                 absolute_path: path.to_path_buf(),
@@ -399,6 +396,7 @@ pub struct BatchProcessor {
     pub output_dir: Option<PathBuf>,
     pub repair_level: crate::RepairLevel,
     pub weld_tolerance: f32,
+    pub simplify_options: Option<crate::SimplifyOptions>,
     pub force: bool,
 }
 
@@ -409,6 +407,7 @@ impl BatchProcessor {
             output_dir: None,
             repair_level: crate::RepairLevel::Light,
             weld_tolerance: 1e-4,
+            simplify_options: None,
             force: false,
         }
     }
@@ -421,6 +420,11 @@ impl BatchProcessor {
     pub fn with_repair(mut self, level: crate::RepairLevel, weld_tolerance: f32) -> Self {
         self.repair_level = level;
         self.weld_tolerance = weld_tolerance;
+        self
+    }
+
+    pub fn with_simplify_options(mut self, options: Option<crate::SimplifyOptions>) -> Self {
+        self.simplify_options = options;
         self
     }
 
@@ -458,8 +462,7 @@ impl BatchProcessor {
             let source_size = std::fs::metadata(&entry.absolute_path)
                 .map(|m| m.len())
                 .ok();
-            let target_path =
-                compute_target_path(&entry, &file_type, self.output_dir.as_deref());
+            let target_path = compute_target_path(&entry, &file_type, self.output_dir.as_deref());
 
             match file_type {
                 FileType::Other(_) => match target_path {
@@ -535,18 +538,30 @@ impl BatchProcessor {
 
                     match crate::io::load_mesh(&entry.absolute_path) {
                         Ok(mut mesh) => {
-                            let details = if self.repair_level != crate::RepairLevel::None {
-                                let pipeline = crate::RepairPipeline::new(self.repair_level)
+                            let details = if self.repair_level != crate::RepairLevel::None
+                                || self.simplify_options.is_some()
+                            {
+                                let mut pipeline = crate::RepairPipeline::new(self.repair_level)
                                     .with_weld_tolerance(self.weld_tolerance);
+                                if let Some(ref opts) = self.simplify_options {
+                                    pipeline = pipeline.with_simplify_options(opts.clone());
+                                }
                                 let rep = pipeline.apply(&mut mesh);
-                                format!(
-                                    "{} vert ({} welded), {} tri ({} degen rem), {} flipped",
-                                    rep.final_vertices,
-                                    rep.vertices_welded,
-                                    rep.final_triangles,
-                                    rep.degenerate_faces_removed,
-                                    rep.normals_flipped
-                                )
+                                let mut parts = vec![
+                                    format!(
+                                        "{} vert ({} welded)",
+                                        rep.final_vertices, rep.vertices_welded
+                                    ),
+                                    format!(
+                                        "{} tri ({} degen rem)",
+                                        rep.final_triangles, rep.degenerate_faces_removed
+                                    ),
+                                ];
+                                if rep.triangles_simplified > 0 {
+                                    parts.push(format!("{} simplified", rep.triangles_simplified));
+                                }
+                                parts.push(format!("{} flipped", rep.normals_flipped));
+                                parts.join(", ")
                             } else {
                                 format!(
                                     "{} vert, {} tri (no repair)",
@@ -639,7 +654,10 @@ mod tests {
 
     #[test]
     fn test_format_size_change() {
-        assert_eq!(format_size_change(Some(1024), Some(2048)), "1.0 KB -> 2.0 KB");
+        assert_eq!(
+            format_size_change(Some(1024), Some(2048)),
+            "1.0 KB -> 2.0 KB"
+        );
         assert_eq!(format_size_change(Some(1024), Some(1024)), "1.0 KB");
         assert_eq!(format_size_change(Some(1024), None), "1.0 KB");
     }
@@ -695,8 +713,14 @@ mod tests {
         let file2 = sub.join("child.3mf");
         let file3 = sub.join("doc.txt");
 
-        File::create(&file1).unwrap().write_all(b"dummy stl").unwrap();
-        File::create(&file2).unwrap().write_all(b"PK\x03\x04dummy").unwrap();
+        File::create(&file1)
+            .unwrap()
+            .write_all(b"dummy stl")
+            .unwrap();
+        File::create(&file2)
+            .unwrap()
+            .write_all(b"PK\x03\x04dummy")
+            .unwrap();
         File::create(&file3).unwrap().write_all(b"hello").unwrap();
 
         // Create a symlink to file1
@@ -751,11 +775,17 @@ mod tests {
         File::create(&stl_file).unwrap();
         File::create(&mf_file).unwrap();
         File::create(&txt_file).unwrap();
-        File::create(&magic_zip).unwrap().write_all(b"PK\x03\x04rest").unwrap();
+        File::create(&magic_zip)
+            .unwrap()
+            .write_all(b"PK\x03\x04rest")
+            .unwrap();
 
         assert_eq!(detect_file_type(&stl_file), FileType::Stl);
         assert_eq!(detect_file_type(&mf_file), FileType::ThreeMf);
-        assert_eq!(detect_file_type(&txt_file), FileType::Other("txt".to_string()));
+        assert_eq!(
+            detect_file_type(&txt_file),
+            FileType::Other("txt".to_string())
+        );
         assert_eq!(detect_file_type(&magic_zip), FileType::ThreeMf);
     }
 
@@ -816,7 +846,10 @@ mod tests {
 
         let src_file = src_dir.path().join("sub1/sub2/manual.pdf");
         std::fs::create_dir_all(src_file.parent().unwrap()).unwrap();
-        File::create(&src_file).unwrap().write_all(b"PDF content").unwrap();
+        File::create(&src_file)
+            .unwrap()
+            .write_all(b"PDF content")
+            .unwrap();
 
         let dst_file = dst_dir.path().join("sub1/sub2/manual.pdf");
         assert!(!dst_file.exists());
@@ -867,7 +900,10 @@ mod tests {
         // 1. Valid STL
         let stl_path = in_dir.path().join("model.stl");
         let ascii_stl = b"solid test\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid test\n";
-        File::create(&stl_path).unwrap().write_all(ascii_stl).unwrap();
+        File::create(&stl_path)
+            .unwrap()
+            .write_all(ascii_stl)
+            .unwrap();
 
         // 2. Valid 3MF in subfolder
         let sub = in_dir.path().join("nested");
@@ -882,13 +918,19 @@ mod tests {
 
         // 3. Unhandled non-3D file
         let txt_path = sub.join("info.txt");
-        File::create(&txt_path).unwrap().write_all(b"Asset details").unwrap();
+        File::create(&txt_path)
+            .unwrap()
+            .write_all(b"Asset details")
+            .unwrap();
 
         // 4. Corrupted file with .stl extension (declares 100 triangles but has no triangle data)
         let bad_stl = in_dir.path().join("bad.stl");
         let mut bad_data = vec![0u8; 80];
         bad_data.extend_from_slice(&100u32.to_le_bytes());
-        File::create(&bad_stl).unwrap().write_all(&bad_data).unwrap();
+        File::create(&bad_stl)
+            .unwrap()
+            .write_all(&bad_data)
+            .unwrap();
 
         let mut prompt = AlwaysPrompt(false);
         let processor = BatchProcessor::new(in_dir.path().to_path_buf())

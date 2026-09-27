@@ -67,7 +67,10 @@ fn test_connected_collinear_faces_preserve_zero_open_edges() {
 fn test_precision_block_watertight_conversion() {
     let path = Path::new("/home/julien/GoogleDrive/3D/Calib/Set/precision-block.stl");
     if !path.exists() {
-        eprintln!("Skipping precision-block test: file not found at {}", path.display());
+        eprintln!(
+            "Skipping precision-block test: file not found at {}",
+            path.display()
+        );
         return;
     }
 
@@ -81,9 +84,15 @@ fn test_precision_block_watertight_conversion() {
 
     // Open edges and non-manifold edges must be exactly 0
     let open_edges = count_open_edges(&mesh);
-    assert_eq!(open_edges, 0, "Expected 0 open edges on precision-block after light repair");
+    assert_eq!(
+        open_edges, 0,
+        "Expected 0 open edges on precision-block after light repair"
+    );
     let nm_edges = count_non_manifold_edges(&mesh);
-    assert_eq!(nm_edges, 0, "Expected 0 non-manifold edges on precision-block after light repair");
+    assert_eq!(
+        nm_edges, 0,
+        "Expected 0 non-manifold edges on precision-block after light repair"
+    );
 
     // Write to 3MF and read back to confirm valid export
     let dir = tempdir().unwrap();
@@ -100,7 +109,10 @@ fn test_precision_block_watertight_conversion() {
 fn test_overhang_test_internal_sheet_removal() {
     let path = Path::new("/home/julien/GoogleDrive/3D/Calib/Set/overhang-test.stl");
     if !path.exists() {
-        eprintln!("Skipping overhang-test: file not found at {}", path.display());
+        eprintln!(
+            "Skipping overhang-test: file not found at {}",
+            path.display()
+        );
         return;
     }
 
@@ -117,9 +129,15 @@ fn test_overhang_test_internal_sheet_removal() {
 
     // Open edges and non-manifold edges must be exactly 0
     let open_edges = count_open_edges(&mesh);
-    assert_eq!(open_edges, 0, "Expected 0 open edges on overhang-test after internal sheet removal");
+    assert_eq!(
+        open_edges, 0,
+        "Expected 0 open edges on overhang-test after internal sheet removal"
+    );
     let nm_edges = count_non_manifold_edges(&mesh);
-    assert_eq!(nm_edges, 0, "Expected 0 non-manifold edges on overhang-test after internal sheet removal");
+    assert_eq!(
+        nm_edges, 0,
+        "Expected 0 non-manifold edges on overhang-test after internal sheet removal"
+    );
 
     // Write to 3MF and read back to confirm valid export
     let dir = tempdir().unwrap();
