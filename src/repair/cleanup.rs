@@ -444,6 +444,303 @@ pub fn remove_non_manifold_sheets(mesh: &mut Mesh) -> usize {
     initial_count - mesh.triangles.len()
 }
 
+/// Discards connected components of triangles whose facet count is <= `min_faces`.
+///
+/// Connected components are determined by shared edges between triangles.
+/// If all components in the mesh have count <= `min_faces`, the largest component
+/// is preserved so that small standalone models are never wiped out entirely.
+///
+/// Returns the number of orphan triangles removed.
+pub fn prune_orphan_islands(mesh: &mut Mesh, min_faces: usize) -> usize {
+    if min_faces == 0 || mesh.triangles.is_empty() {
+        return 0;
+    }
+
+    let num_triangles = mesh.triangles.len();
+
+    // Map each undirected edge to its incident triangle indices
+    let mut edge_to_tris: HashMap<(u32, u32), Vec<usize>> = HashMap::new();
+    for (t_idx, tri) in mesh.triangles.iter().enumerate() {
+        let u_edges = [
+            (tri.v1.min(tri.v2), tri.v1.max(tri.v2)),
+            (tri.v2.min(tri.v3), tri.v2.max(tri.v3)),
+            (tri.v3.min(tri.v1), tri.v3.max(tri.v1)),
+        ];
+        for e in u_edges {
+            edge_to_tris.entry(e).or_default().push(t_idx);
+        }
+    }
+
+    // Build face adjacency graph across all shared edges
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); num_triangles];
+    for tris in edge_to_tris.values() {
+        if tris.len() >= 2 {
+            for &t1 in tris {
+                for &t2 in tris {
+                    if t1 != t2 {
+                        adj[t1].push(t2);
+                    }
+                }
+            }
+        }
+    }
+
+    // Identify connected components
+    let mut visited = vec![false; num_triangles];
+    let mut components: Vec<Vec<usize>> = Vec::new();
+
+    for i in 0..num_triangles {
+        if visited[i] {
+            continue;
+        }
+        let mut comp = Vec::new();
+        let mut queue = VecDeque::new();
+        visited[i] = true;
+        queue.push_back(i);
+
+        while let Some(curr) = queue.pop_front() {
+            comp.push(curr);
+            for &nbr in &adj[curr] {
+                if !visited[nbr] {
+                    visited[nbr] = true;
+                    queue.push_back(nbr);
+                }
+            }
+        }
+        components.push(comp);
+    }
+
+    if components.len() <= 1 {
+        // If there is at most 1 component, do not prune it
+        return 0;
+    }
+
+    // Find maximum component size
+    let max_comp_size = components.iter().map(|c| c.len()).max().unwrap_or(0);
+
+    let mut to_remove: HashSet<usize> = HashSet::new();
+    for comp in &components {
+        if comp.len() <= min_faces && comp.len() < max_comp_size {
+            for &t in comp {
+                to_remove.insert(t);
+            }
+        }
+    }
+
+    if to_remove.is_empty() {
+        return 0;
+    }
+
+    let initial_count = mesh.triangles.len();
+    let mut idx = 0;
+    mesh.triangles.retain(|_| {
+        let keep = !to_remove.contains(&idx);
+        idx += 1;
+        keep
+    });
+
+    initial_count - mesh.triangles.len()
+}
+
+/// Identifies degree-4 non-manifold edges where two tangent shells meet with balanced
+/// winding (2 forward, 2 backward), duplicates vertices along the seam, and remaps
+/// incident faces so that each shell receives independent 2-manifold degree-2 edges.
+///
+/// Returns the number of degree-4 seam edges split.
+pub fn split_tangent_seams(mesh: &mut Mesh) -> usize {
+    if mesh.triangles.is_empty() {
+        return 0;
+    }
+
+    let num_triangles = mesh.triangles.len();
+
+    // Map each undirected edge to its incident triangles and their directed orientation
+    // (canon_edge) -> Vec<(triangle_idx, edge_slot, is_forward)>
+    // edge_slot is 0 for (v1, v2), 1 for (v2, v3), 2 for (v3, v1)
+    let mut edge_to_directed: HashMap<(u32, u32), Vec<(usize, usize, bool)>> = HashMap::new();
+    for (t_idx, tri) in mesh.triangles.iter().enumerate() {
+        let directed = [(tri.v1, tri.v2), (tri.v2, tri.v3), (tri.v3, tri.v1)];
+        for (slot, &(u, v)) in directed.iter().enumerate() {
+            let canon = (u.min(v), u.max(v));
+            let is_fwd = u < v;
+            edge_to_directed
+                .entry(canon)
+                .or_default()
+                .push((t_idx, slot, is_fwd));
+        }
+    }
+
+    // Precalculate unit face normals for pairing
+    let face_normals: Vec<[f32; 3]> = mesh
+        .triangles
+        .iter()
+        .map(|tri| {
+            let v1 = mesh.vertices[tri.v1 as usize];
+            let v2 = mesh.vertices[tri.v2 as usize];
+            let v3 = mesh.vertices[tri.v3 as usize];
+            let e1 = [v2.x - v1.x, v2.y - v1.y, v2.z - v1.z];
+            let e2 = [v3.x - v1.x, v3.y - v1.y, v3.z - v1.z];
+            let n = [
+                e1[1] * e2[2] - e1[2] * e2[1],
+                e1[2] * e2[0] - e1[0] * e2[2],
+                e1[0] * e2[1] - e1[1] * e2[0],
+            ];
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if len > 1e-12 {
+                [n[0] / len, n[1] / len, n[2] / len]
+            } else {
+                [0.0, 0.0, 0.0]
+            }
+        })
+        .collect();
+
+    let dot = |n1: [f32; 3], n2: [f32; 3]| -> f32 {
+        n1[0] * n2[0] + n1[1] * n2[1] + n1[2] * n2[2]
+    };
+
+    // 2-manifold adjacency links between triangle slots:
+    // face_nbrs[tri_idx][slot] = Option<nbr_tri_idx>
+    let mut face_nbrs: Vec<[Option<usize>; 3]> = vec![[None, None, None]; num_triangles];
+    let mut split_edge_count = 0;
+
+    for faces in edge_to_directed.values() {
+        if faces.len() == 2 {
+            let (t0, s0, _) = faces[0];
+            let (t1, s1, _) = faces[1];
+            face_nbrs[t0][s0] = Some(t1);
+            face_nbrs[t1][s1] = Some(t0);
+        } else if faces.len() == 4 {
+            let mut fwd = Vec::with_capacity(2);
+            let mut bwd = Vec::with_capacity(2);
+            for &(t, slot, is_fwd) in faces {
+                if is_fwd {
+                    fwd.push((t, slot));
+                } else {
+                    bwd.push((t, slot));
+                }
+            }
+
+            if fwd.len() == 2 && bwd.len() == 2 {
+                split_edge_count += 1;
+                let (f0, s_f0) = fwd[0];
+                let (f1, s_f1) = fwd[1];
+                let (b0, s_b0) = bwd[0];
+                let (b1, s_b1) = bwd[1];
+
+                // Option 1: (f0, b0) and (f1, b1)
+                let score1 = dot(face_normals[f0], face_normals[b0])
+                    + dot(face_normals[f1], face_normals[b1]);
+                // Option 2: (f0, b1) and (f1, b0)
+                let score2 = dot(face_normals[f0], face_normals[b1])
+                    + dot(face_normals[f1], face_normals[b0]);
+
+                let (p1, p2) = if score1 >= score2 {
+                    (((f0, s_f0), (b0, s_b0)), ((f1, s_f1), (b1, s_b1)))
+                } else {
+                    (((f0, s_f0), (b1, s_b1)), ((f1, s_f1), (b0, s_b0)))
+                };
+
+                face_nbrs[(p1.0).0][(p1.0).1] = Some((p1.1).0);
+                face_nbrs[(p1.1).0][(p1.1).1] = Some((p1.0).0);
+                face_nbrs[(p2.0).0][(p2.0).1] = Some((p2.1).0);
+                face_nbrs[(p2.1).0][(p2.1).1] = Some((p2.0).0);
+            }
+        }
+    }
+
+    if split_edge_count == 0 {
+        return 0;
+    }
+
+    // Step 3: For each original vertex, partition incident triangles into sectors.
+    let original_num_verts = mesh.vertices.len();
+    let mut vert_to_tris: Vec<Vec<usize>> = vec![Vec::new(); original_num_verts];
+    for (t_idx, tri) in mesh.triangles.iter().enumerate() {
+        if (tri.v1 as usize) < original_num_verts {
+            vert_to_tris[tri.v1 as usize].push(t_idx);
+        }
+        if (tri.v2 as usize) < original_num_verts {
+            vert_to_tris[tri.v2 as usize].push(t_idx);
+        }
+        if (tri.v3 as usize) < original_num_verts {
+            vert_to_tris[tri.v3 as usize].push(t_idx);
+        }
+    }
+
+    for v_idx in 0..original_num_verts {
+        let incident_tris = &vert_to_tris[v_idx];
+        if incident_tris.len() <= 1 {
+            continue;
+        }
+
+        let v = v_idx as u32;
+
+        let mut visited_in_vert: HashSet<usize> = HashSet::new();
+        let mut sectors: Vec<Vec<usize>> = Vec::new();
+
+        for &t_start in incident_tris {
+            if visited_in_vert.contains(&t_start) {
+                continue;
+            }
+
+            let mut sector = Vec::new();
+            let mut q = VecDeque::new();
+            visited_in_vert.insert(t_start);
+            q.push_back(t_start);
+
+            while let Some(curr) = q.pop_front() {
+                sector.push(curr);
+
+                let tri = &mesh.triangles[curr];
+                // Determine which two slots of curr are incident to original vertex v
+                let slots = if tri.v1 == v {
+                    [0, 2] // (v1, v2) and (v3, v1)
+                } else if tri.v2 == v {
+                    [0, 1] // (v1, v2) and (v2, v3)
+                } else if tri.v3 == v {
+                    [1, 2] // (v2, v3) and (v3, v1)
+                } else {
+                    continue;
+                };
+
+                for slot in slots {
+                    if let Some(nbr) = face_nbrs[curr][slot] {
+                        if !visited_in_vert.contains(&nbr) {
+                            visited_in_vert.insert(nbr);
+                            q.push_back(nbr);
+                        }
+                    }
+                }
+            }
+
+            sectors.push(sector);
+        }
+
+        // If there are multiple disconnected sectors around vertex v,
+        // sector 0 keeps vertex v, while sectors 1..K get duplicated vertices.
+        if sectors.len() > 1 {
+            let coord = mesh.vertices[v_idx];
+            for sector in &sectors[1..] {
+                let new_v = mesh.add_vertex(coord.x, coord.y, coord.z);
+                for &t in sector {
+                    let tri = &mut mesh.triangles[t];
+                    if tri.v1 == v {
+                        tri.v1 = new_v;
+                    }
+                    if tri.v2 == v {
+                        tri.v2 = new_v;
+                    }
+                    if tri.v3 == v {
+                        tri.v3 = new_v;
+                    }
+                }
+            }
+        }
+    }
+
+    split_edge_count
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -614,5 +911,113 @@ mod tests {
         let capped = cap_boundary_holes(&mut mesh, 64);
         assert_eq!(capped, 1);
         assert_eq!(mesh.triangle_count(), 12);
+    }
+
+    #[test]
+    fn test_prune_orphan_islands_removes_small_component() {
+        let mut mesh = Mesh::new();
+        // Cube: 8 vertices, 12 triangles
+        let v0 = mesh.add_vertex(0.0, 0.0, 0.0);
+        let v1 = mesh.add_vertex(10.0, 0.0, 0.0);
+        let v2 = mesh.add_vertex(10.0, 10.0, 0.0);
+        let v3 = mesh.add_vertex(0.0, 10.0, 0.0);
+        let v4 = mesh.add_vertex(0.0, 0.0, 10.0);
+        let v5 = mesh.add_vertex(10.0, 0.0, 10.0);
+        let v6 = mesh.add_vertex(10.0, 10.0, 10.0);
+        let v7 = mesh.add_vertex(0.0, 10.0, 10.0);
+
+        mesh.add_triangle(v0, v2, v1);
+        mesh.add_triangle(v0, v3, v2);
+        mesh.add_triangle(v4, v5, v6);
+        mesh.add_triangle(v4, v6, v7);
+        mesh.add_triangle(v0, v1, v5);
+        mesh.add_triangle(v0, v5, v4);
+        mesh.add_triangle(v3, v7, v6);
+        mesh.add_triangle(v3, v6, v2);
+        mesh.add_triangle(v0, v4, v7);
+        mesh.add_triangle(v0, v7, v3);
+        mesh.add_triangle(v1, v2, v6);
+        mesh.add_triangle(v1, v6, v5);
+
+        // Disconnected stray triangle
+        let v8 = mesh.add_vertex(100.0, 100.0, 100.0);
+        let v9 = mesh.add_vertex(110.0, 100.0, 100.0);
+        let v10 = mesh.add_vertex(100.0, 110.0, 100.0);
+        mesh.add_triangle(v8, v9, v10);
+
+        assert_eq!(mesh.triangle_count(), 13);
+        let removed = prune_orphan_islands(&mut mesh, 4);
+        assert_eq!(removed, 1);
+        assert_eq!(mesh.triangle_count(), 12);
+    }
+
+    #[test]
+    fn test_prune_orphan_islands_preserves_single_component() {
+        let mut mesh = Mesh::new();
+        let v0 = mesh.add_vertex(0.0, 0.0, 0.0);
+        let v1 = mesh.add_vertex(1.0, 0.0, 0.0);
+        let v2 = mesh.add_vertex(0.0, 1.0, 0.0);
+        mesh.add_triangle(v0, v1, v2);
+
+        // Even though count <= 4, it's the only component so it is preserved
+        let removed = prune_orphan_islands(&mut mesh, 4);
+        assert_eq!(removed, 0);
+        assert_eq!(mesh.triangle_count(), 1);
+    }
+
+    #[test]
+    fn test_split_tangent_seams_on_touching_cubes() {
+        let mut mesh = Mesh::new();
+        let add_box = |m: &mut Mesh, ox: f32, oy: f32, oz: f32| {
+            let v0 = m.add_vertex(ox, oy, oz);
+            let v1 = m.add_vertex(ox + 10.0, oy, oz);
+            let v2 = m.add_vertex(ox + 10.0, oy + 10.0, oz);
+            let v3 = m.add_vertex(ox, oy + 10.0, oz);
+            let v4 = m.add_vertex(ox, oy, oz + 10.0);
+            let v5 = m.add_vertex(ox + 10.0, oy, oz + 10.0);
+            let v6 = m.add_vertex(ox + 10.0, oy + 10.0, oz + 10.0);
+            let v7 = m.add_vertex(ox, oy + 10.0, oz + 10.0);
+
+            m.add_triangle(v0, v2, v1);
+            m.add_triangle(v0, v3, v2);
+            m.add_triangle(v4, v5, v6);
+            m.add_triangle(v4, v6, v7);
+            m.add_triangle(v0, v1, v5);
+            m.add_triangle(v0, v5, v4);
+            m.add_triangle(v3, v7, v6);
+            m.add_triangle(v3, v6, v2);
+            m.add_triangle(v0, v4, v7);
+            m.add_triangle(v0, v7, v3);
+            m.add_triangle(v1, v2, v6);
+            m.add_triangle(v1, v6, v5);
+        };
+
+        add_box(&mut mesh, 0.0, 0.0, 0.0);
+        add_box(&mut mesh, 10.0, 10.0, 0.0);
+        crate::repair::welding::weld_vertices(&mut mesh, 1e-4);
+
+        // Before split: the shared edge between (10,10,0) and (10,10,10) has degree 4
+        let mut edge_counts = std::collections::HashMap::new();
+        for tri in &mesh.triangles {
+            for (u, v) in [(tri.v1, tri.v2), (tri.v2, tri.v3), (tri.v3, tri.v1)] {
+                let canon = (u.min(v), u.max(v));
+                *edge_counts.entry(canon).or_insert(0) += 1;
+            }
+        }
+        let deg4_count = edge_counts.values().filter(|&&c| c == 4).count();
+        assert_eq!(deg4_count, 1);
+
+        let split = split_tangent_seams(&mut mesh);
+        assert_eq!(split, 1);
+
+        // After split: all edges must have degree 2 (completely 2-manifold)
+        let mut new_edge_counts = std::collections::HashMap::new();
+        for tri in &mesh.triangles {
+            for (u, v) in [(tri.v1, tri.v2), (tri.v2, tri.v3), (tri.v3, tri.v1)] {
+                let canon = (u.min(v), u.max(v));
+                *new_edge_counts.entry(canon).or_insert(0) += 1;
+            }
+        }
+        assert!(new_edge_counts.values().all(|&c| c == 2));
     }
 }

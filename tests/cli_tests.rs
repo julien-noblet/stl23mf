@@ -115,6 +115,7 @@ fn test_cli_repair_max() {
         .arg(&threemf_path)
         .arg("--repair")
         .arg("max")
+        .arg("--simplify")
         .output()
         .expect("Failed to execute stl23mf CLI");
 
@@ -122,4 +123,28 @@ fn test_cli_repair_max() {
     assert!(threemf_path.exists());
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("simplified"));
+}
+
+#[test]
+fn test_cli_repair_medium() {
+    let dir = tempdir().unwrap();
+    let stl_path = dir.path().join("grid_med.stl");
+    let threemf_path = dir.path().join("grid_med.3mf");
+
+    create_synthetic_subdivided_plane_stl(&stl_path, 4);
+
+    let bin = env!("CARGO_BIN_EXE_stl23mf");
+    let output = Command::new(bin)
+        .arg(&stl_path)
+        .arg("-o")
+        .arg(&threemf_path)
+        .arg("--repair")
+        .arg("medium")
+        .arg("--min-island-faces")
+        .arg("4")
+        .output()
+        .expect("Failed to execute stl23mf CLI");
+
+    assert!(output.status.success(), "CLI output: {:?}", output);
+    assert!(threemf_path.exists());
 }

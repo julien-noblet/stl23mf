@@ -347,6 +347,30 @@ pub fn simplify_mesh(mesh: &mut Mesh, options: &SimplifyOptions) -> usize {
         }
     }
 
+    // Identify initial edge counts to detect boundary and non-manifold edges
+    let mut initial_edge_counts: std::collections::HashMap<(usize, usize), usize> =
+        std::collections::HashMap::new();
+    for tri_opt in &faces {
+        if let Some([u, v, w]) = *tri_opt {
+            for &(a, b) in &[
+                (u.min(v), u.max(v)),
+                (v.min(w), v.max(w)),
+                (w.min(u), w.max(u)),
+            ] {
+                *initial_edge_counts.entry((a, b)).or_default() += 1;
+            }
+        }
+    }
+
+    // Vertices incident to boundary (degree 1) or non-manifold (degree >= 3) edges are locked
+    let mut vert_locked = vec![false; num_verts];
+    for (&(a, b), &count) in &initial_edge_counts {
+        if count != 2 {
+            vert_locked[a] = true;
+            vert_locked[b] = true;
+        }
+    }
+
     // Helper to evaluate and push candidate collapse
     let eval_candidate = |u: usize,
                           v: usize,
@@ -407,6 +431,12 @@ pub fn simplify_mesh(mesh: &mut Mesh, options: &SimplifyOptions) -> usize {
             continue;
         }
 
+        // Locked vertices: any vertex incident to boundary (degree 1) or non-manifold (degree >= 3)
+        // edges is locked to prevent altering boundary or seam topology.
+        if vert_locked[v1] || vert_locked[v2] {
+            continue;
+        }
+
         // Safe 2-manifold edge collapse:
         // Must be shared by exactly 2 triangles (the two triangles being collapsed).
         // Boundary edges (shared_count == 1) are preserved to prevent shrinking the silhouette or deleting the model.
@@ -416,6 +446,33 @@ pub fn simplify_mesh(mesh: &mut Mesh, options: &SimplifyOptions) -> usize {
             .filter(|&t| vert_faces[v2].contains(t))
             .count();
         if shared_count != 2 {
+            continue;
+        }
+
+        // Link Condition for 2-manifold interior edge (v1, v2):
+        // The intersection of the 1-ring neighbor vertices of v1 and v2 must be exactly
+        // the 2 opposite vertices of the 2 shared triangles.
+        let mut v1_nbrs = std::collections::HashSet::new();
+        for &t_idx in &vert_faces[v1] {
+            if let Some(tri) = faces[t_idx] {
+                for &v in &tri {
+                    if v != v1 && v != v2 {
+                        v1_nbrs.insert(v);
+                    }
+                }
+            }
+        }
+        let mut common_nbrs = 0;
+        for &t_idx in &vert_faces[v2] {
+            if let Some(tri) = faces[t_idx] {
+                for &v in &tri {
+                    if v != v1 && v != v2 && v1_nbrs.remove(&v) {
+                        common_nbrs += 1;
+                    }
+                }
+            }
+        }
+        if common_nbrs != 2 {
             continue;
         }
 
@@ -513,6 +570,14 @@ pub fn simplify_mesh(mesh: &mut Mesh, options: &SimplifyOptions) -> usize {
                 if has_v1 && has_v2 {
                     faces[t_idx] = None;
                     current_triangles = current_triangles.saturating_sub(1);
+                    let w = if tri[0] != v1 && tri[0] != v2 {
+                        tri[0]
+                    } else if tri[1] != v1 && tri[1] != v2 {
+                        tri[1]
+                    } else {
+                        tri[2]
+                    };
+                    vert_faces[w].retain(|&idx| idx != t_idx);
                     continue;
                 }
 
@@ -784,5 +849,25 @@ mod tests {
         assert!(removed > 0);
         // Triangle count should be reduced to approximately 50% (around 64)
         assert!(mesh.triangle_count() <= 68 && mesh.triangle_count() >= 60);
+    }
+
+    #[test]
+    fn test_simplify_locks_boundary_and_non_manifold_vertices() {
+        let mut mesh = Mesh::new();
+        // A single quad (2 triangles sharing an interior diagonal):
+        // All 4 vertices are incident to boundary edges (degree 1).
+        let v0 = mesh.add_vertex(0.0, 0.0, 0.0);
+        let v1 = mesh.add_vertex(10.0, 0.0, 0.0);
+        let v2 = mesh.add_vertex(10.0, 10.0, 0.0);
+        let v3 = mesh.add_vertex(0.0, 10.0, 0.0);
+        mesh.add_triangle(v0, v1, v2);
+        mesh.add_triangle(v0, v2, v3);
+
+        // Since all 4 vertices are incident to boundary edges (degree 1),
+        // they are locked, so the diagonal (v0, v2) cannot be collapsed.
+        let options = SimplifyOptions::with_preset(SimplifyPreset::ExtraLow);
+        let removed = simplify_mesh(&mut mesh, &options);
+        assert_eq!(removed, 0);
+        assert_eq!(mesh.triangle_count(), 2);
     }
 }

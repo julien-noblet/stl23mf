@@ -4,7 +4,8 @@ pub mod simplify;
 pub mod welding;
 
 pub use cleanup::{
-    cap_boundary_holes, remove_degenerate_faces, remove_duplicate_faces, remove_non_manifold_sheets,
+    cap_boundary_holes, prune_orphan_islands, remove_degenerate_faces, remove_duplicate_faces,
+    remove_non_manifold_sheets, split_tangent_seams,
 };
 pub use normals::unify_normals;
 pub use simplify::{simplify_mesh, SimplifyOptions, SimplifyPreset, SymMat};
@@ -21,6 +22,8 @@ pub struct RepairReport {
     pub duplicate_faces_removed: usize,
     pub internal_faces_removed: usize,
     pub holes_capped: usize,
+    pub islands_removed: usize,
+    pub seams_split: usize,
     pub normals_flipped: usize,
     pub triangles_simplified: usize,
 }
@@ -29,6 +32,7 @@ pub struct RepairReport {
 pub enum RepairLevel {
     None,
     Light,
+    Medium,
     Max,
 }
 
@@ -39,9 +43,10 @@ impl std::str::FromStr for RepairLevel {
         match s.to_ascii_lowercase().as_str() {
             "none" | "0" | "raw" => Ok(RepairLevel::None),
             "light" | "1" | "level-1" => Ok(RepairLevel::Light),
+            "medium" | "med" => Ok(RepairLevel::Medium),
             "max" | "2" | "level-2" | "full" => Ok(RepairLevel::Max),
             other => Err(format!(
-                "Unknown repair level '{}'. Valid levels: none, light, max",
+                "Unknown repair level '{}'. Valid levels: none, light, medium, max",
                 other
             )),
         }
@@ -51,6 +56,7 @@ impl std::str::FromStr for RepairLevel {
 pub struct RepairPipeline {
     pub level: RepairLevel,
     pub weld_tolerance: f32,
+    pub min_island_faces: usize,
     pub simplify_options: Option<SimplifyOptions>,
 }
 
@@ -59,6 +65,7 @@ impl Default for RepairPipeline {
         Self {
             level: RepairLevel::Light,
             weld_tolerance: 1e-4,
+            min_island_faces: 4,
             simplify_options: None,
         }
     }
@@ -74,6 +81,11 @@ impl RepairPipeline {
 
     pub fn with_weld_tolerance(mut self, tol: f32) -> Self {
         self.weld_tolerance = tol;
+        self
+    }
+
+    pub fn with_min_island_faces(mut self, min: usize) -> Self {
+        self.min_island_faces = min;
         self
     }
 
@@ -97,6 +109,8 @@ impl RepairPipeline {
                 duplicate_faces_removed: 0,
                 internal_faces_removed: 0,
                 holes_capped: 0,
+                islands_removed: 0,
+                seams_split: 0,
                 normals_flipped: 0,
                 triangles_simplified: 0,
             };
@@ -107,6 +121,8 @@ impl RepairPipeline {
         let mut total_duplicate = 0;
         let mut total_internal = 0;
         let mut total_holes = 0;
+        let mut total_islands = 0;
+        let mut total_seams = 0;
         let mut total_normals_flipped = 0;
         let mut total_simplified = 0;
 
@@ -121,6 +137,27 @@ impl RepairPipeline {
             compact_vertices(m);
             let n = unify_normals(m);
             (w, deg, dup, int, h, n)
+        };
+
+        let apply_medium_pass = |m: &mut crate::mesh::Mesh,
+                                 weld_tol: f32,
+                                 min_island: usize|
+         -> (usize, usize, usize, usize, usize, usize, usize, usize) {
+            let (w, deg, dup, int, h, n) = apply_light_pass(m, weld_tol);
+            let islands = prune_orphan_islands(m, min_island);
+            if islands > 0 {
+                compact_vertices(m);
+            }
+            let seams = split_tangent_seams(m);
+            if seams > 0 {
+                compact_vertices(m);
+            }
+            let n_extra = if islands > 0 || seams > 0 {
+                unify_normals(m)
+            } else {
+                0
+            };
+            (w, deg, dup, int, h, islands, seams, n + n_extra)
         };
 
         match self.level {
@@ -155,37 +192,32 @@ impl RepairPipeline {
                     }
                 }
             }
-            RepairLevel::Max => {
-                let simplify_opts = self
-                    .simplify_options
-                    .clone()
-                    .unwrap_or_else(|| SimplifyOptions::with_preset(SimplifyPreset::ExtraHigh));
-
-                // Initial light pass: weld coincident vertices, clean degenerates/holes
-                let (w, deg, dup, int, h, n) = apply_light_pass(mesh, self.weld_tolerance);
+            RepairLevel::Medium | RepairLevel::Max => {
+                let (w, deg, dup, int, h, isl, s, n) =
+                    apply_medium_pass(mesh, self.weld_tolerance, self.min_island_faces);
                 total_welded += w;
                 total_degenerate += deg;
                 total_duplicate += dup;
                 total_internal += int;
                 total_holes += h;
+                total_islands += isl;
+                total_seams += s;
                 total_normals_flipped += n;
 
-                // Direct simplification for massive meshes (> 1,000,000 triangles)
-                // OR fallback simplification if residual defects remain
-                // OR if explicit simplification options were passed
-                let is_massive = mesh.triangle_count() > 1_000_000;
-                let has_defects = has_residual_defects(mesh);
-                if is_massive || has_defects || self.simplify_options.is_some() {
-                    let simp = simplify_mesh(mesh, &simplify_opts);
+                // Simplification is strictly opt-in via simplify_options
+                if let Some(ref opts) = self.simplify_options {
+                    let simp = simplify_mesh(mesh, opts);
                     total_simplified += simp;
                     if simp > 0 {
-                        let (w2, deg2, dup2, int2, h2, n2) =
-                            apply_light_pass(mesh, self.weld_tolerance);
+                        let (w2, deg2, dup2, int2, h2, isl2, s2, n2) =
+                            apply_medium_pass(mesh, self.weld_tolerance, self.min_island_faces);
                         total_welded += w2;
                         total_degenerate += deg2;
                         total_duplicate += dup2;
                         total_internal += int2;
                         total_holes += h2;
+                        total_islands += isl2;
+                        total_seams += s2;
                         total_normals_flipped += n2;
                     }
                 }
@@ -202,6 +234,8 @@ impl RepairPipeline {
             duplicate_faces_removed: total_duplicate,
             internal_faces_removed: total_internal,
             holes_capped: total_holes,
+            islands_removed: total_islands,
+            seams_split: total_seams,
             normals_flipped: total_normals_flipped,
             triangles_simplified: total_simplified,
         }
@@ -268,9 +302,55 @@ mod tests {
     fn test_repair_level_parsing() {
         assert_eq!("none".parse::<RepairLevel>().unwrap(), RepairLevel::None);
         assert_eq!("light".parse::<RepairLevel>().unwrap(), RepairLevel::Light);
+        assert_eq!("medium".parse::<RepairLevel>().unwrap(), RepairLevel::Medium);
+        assert_eq!("med".parse::<RepairLevel>().unwrap(), RepairLevel::Medium);
         assert_eq!("max".parse::<RepairLevel>().unwrap(), RepairLevel::Max);
         assert_eq!("full".parse::<RepairLevel>().unwrap(), RepairLevel::Max);
         assert!("invalid".parse::<RepairLevel>().is_err());
+    }
+
+    #[test]
+    fn test_repair_pipeline_medium_prunes_islands_and_splits_seams() {
+        let mut mesh = Mesh::new();
+        let add_box = |m: &mut Mesh, ox: f32, oy: f32, oz: f32| {
+            let v0 = m.add_vertex(ox, oy, oz);
+            let v1 = m.add_vertex(ox + 10.0, oy, oz);
+            let v2 = m.add_vertex(ox + 10.0, oy + 10.0, oz);
+            let v3 = m.add_vertex(ox, oy + 10.0, oz);
+            let v4 = m.add_vertex(ox, oy, oz + 10.0);
+            let v5 = m.add_vertex(ox + 10.0, oy, oz + 10.0);
+            let v6 = m.add_vertex(ox + 10.0, oy + 10.0, oz + 10.0);
+            let v7 = m.add_vertex(ox, oy + 10.0, oz + 10.0);
+
+            m.add_triangle(v0, v2, v1);
+            m.add_triangle(v0, v3, v2);
+            m.add_triangle(v4, v5, v6);
+            m.add_triangle(v4, v6, v7);
+            m.add_triangle(v0, v1, v5);
+            m.add_triangle(v0, v5, v4);
+            m.add_triangle(v3, v7, v6);
+            m.add_triangle(v3, v6, v2);
+            m.add_triangle(v0, v4, v7);
+            m.add_triangle(v0, v7, v3);
+            m.add_triangle(v1, v2, v6);
+            m.add_triangle(v1, v6, v5);
+        };
+
+        add_box(&mut mesh, 0.0, 0.0, 0.0);
+        add_box(&mut mesh, 10.0, 10.0, 0.0); // touching along edge
+        // Stray floating triangle
+        let s0 = mesh.add_vertex(50.0, 50.0, 50.0);
+        let s1 = mesh.add_vertex(60.0, 50.0, 50.0);
+        let s2 = mesh.add_vertex(50.0, 60.0, 50.0);
+        mesh.add_triangle(s0, s1, s2);
+
+        let pipeline = RepairPipeline::new(RepairLevel::Medium).with_weld_tolerance(1e-3);
+        let report = pipeline.apply(&mut mesh);
+
+        assert_eq!(report.islands_removed, 1);
+        assert_eq!(report.seams_split, 1);
+        assert_eq!(report.triangles_simplified, 0);
+        assert_eq!(report.final_triangles, 24); // 24 cube triangles, stray triangle removed
     }
 
     #[test]
@@ -302,12 +382,17 @@ mod tests {
         let initial_triangles = mesh.triangle_count();
         assert_eq!(initial_triangles, 18 * 18 * 2); // 648 triangles
 
-        // Run with RepairLevel::Max
-        let pipeline = RepairPipeline::new(RepairLevel::Max);
+        // Without explicit simplify_options, RepairLevel::Max does NOT decimate
+        let pipeline_nosimp = RepairPipeline::new(RepairLevel::Max);
+        let report_nosimp = pipeline_nosimp.apply(&mut mesh.clone());
+        assert_eq!(report_nosimp.triangles_simplified, 0);
+        assert_eq!(report_nosimp.final_triangles, initial_triangles);
+
+        // With explicit simplify_options, RepairLevel::Max simplifies
+        let pipeline = RepairPipeline::new(RepairLevel::Max)
+            .with_simplify_options(SimplifyOptions::with_preset(SimplifyPreset::ExtraHigh));
         let report = pipeline.apply(&mut mesh);
 
-        // Since boundary has 72 vertices (>64 threshold), light repair leaves it open.
-        // RepairLevel::Max detects residual defects and triggers simplification!
         assert!(report.triangles_simplified > 0);
         assert!(report.final_triangles < initial_triangles);
     }

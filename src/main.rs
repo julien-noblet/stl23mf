@@ -25,13 +25,17 @@ struct Cli {
     #[arg(short, long)]
     force: bool,
 
-    /// Repair level to apply: none, light, max
+    /// Repair level to apply: none, light, medium, max
     #[arg(short, long, default_value = "light", value_name = "LEVEL")]
     repair: String,
 
     /// Distance tolerance (epsilon) for vertex welding
     #[arg(long, default_value_t = 1e-4, value_name = "EPSILON")]
     weld_tolerance: f32,
+
+    /// Maximum face count threshold for orphan island removal
+    #[arg(long, default_value_t = 4, value_name = "COUNT")]
+    min_island_faces: usize,
 
     /// Simplify mesh using Quadric Error Metrics with detail preset (extra-high, high, medium, low, extra-low)
     #[arg(
@@ -77,6 +81,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         let processor = BatchProcessor::new(cli.input)
             .with_output_dir(cli.output)
             .with_repair(level, cli.weld_tolerance)
+            .with_min_island_faces(cli.min_island_faces)
             .with_simplify_options(simplify_opts)
             .with_force(cli.force);
 
@@ -115,7 +120,9 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             "Applying mesh repair (level: {:?}, weld tolerance: {})...",
             level, cli.weld_tolerance
         );
-        let mut pipeline = RepairPipeline::new(level).with_weld_tolerance(cli.weld_tolerance);
+        let mut pipeline = RepairPipeline::new(level)
+            .with_weld_tolerance(cli.weld_tolerance)
+            .with_min_island_faces(cli.min_island_faces);
         if let Some(opts) = simplify_opts {
             pipeline = pipeline.with_simplify_options(opts);
         }
@@ -145,6 +152,15 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         }
         if report.holes_capped > 0 {
             details.push(format!("capped {} holes", report.holes_capped));
+        }
+        if report.islands_removed > 0 {
+            details.push(format!(
+                "removed {} orphan island faces",
+                report.islands_removed
+            ));
+        }
+        if report.seams_split > 0 {
+            details.push(format!("split {} tangent seams", report.seams_split));
         }
         if report.triangles_simplified > 0 {
             details.push(format!(

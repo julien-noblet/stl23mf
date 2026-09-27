@@ -396,6 +396,7 @@ pub struct BatchProcessor {
     pub output_dir: Option<PathBuf>,
     pub repair_level: crate::RepairLevel,
     pub weld_tolerance: f32,
+    pub min_island_faces: usize,
     pub simplify_options: Option<crate::SimplifyOptions>,
     pub force: bool,
 }
@@ -407,6 +408,7 @@ impl BatchProcessor {
             output_dir: None,
             repair_level: crate::RepairLevel::Light,
             weld_tolerance: 1e-4,
+            min_island_faces: 4,
             simplify_options: None,
             force: false,
         }
@@ -420,6 +422,11 @@ impl BatchProcessor {
     pub fn with_repair(mut self, level: crate::RepairLevel, weld_tolerance: f32) -> Self {
         self.repair_level = level;
         self.weld_tolerance = weld_tolerance;
+        self
+    }
+
+    pub fn with_min_island_faces(mut self, min: usize) -> Self {
+        self.min_island_faces = min;
         self
     }
 
@@ -542,7 +549,8 @@ impl BatchProcessor {
                                 || self.simplify_options.is_some()
                             {
                                 let mut pipeline = crate::RepairPipeline::new(self.repair_level)
-                                    .with_weld_tolerance(self.weld_tolerance);
+                                    .with_weld_tolerance(self.weld_tolerance)
+                                    .with_min_island_faces(self.min_island_faces);
                                 if let Some(ref opts) = self.simplify_options {
                                     pipeline = pipeline.with_simplify_options(opts.clone());
                                 }
@@ -557,6 +565,12 @@ impl BatchProcessor {
                                         rep.final_triangles, rep.degenerate_faces_removed
                                     ),
                                 ];
+                                if rep.islands_removed > 0 {
+                                    parts.push(format!("{} islands rem", rep.islands_removed));
+                                }
+                                if rep.seams_split > 0 {
+                                    parts.push(format!("{} seams split", rep.seams_split));
+                                }
                                 if rep.triangles_simplified > 0 {
                                     parts.push(format!("{} simplified", rep.triangles_simplified));
                                 }
