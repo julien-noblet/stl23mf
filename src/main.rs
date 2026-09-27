@@ -86,26 +86,23 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         );
         let pipeline = RepairPipeline::new(level).with_weld_tolerance(cli.weld_tolerance);
         let report = pipeline.apply(&mut mesh);
-        if report.internal_faces_removed > 0 {
-            println!(
-                "Repair report: welded {} vertices (final: {}), removed {} degenerate faces, removed {} internal faces (final: {}), flipped {} normals",
-                report.vertices_welded,
-                report.final_vertices,
-                report.degenerate_faces_removed,
-                report.internal_faces_removed,
-                report.final_triangles,
-                report.normals_flipped
-            );
-        } else {
-            println!(
-                "Repair report: welded {} vertices (final: {}), removed {} degenerate faces (final: {}), flipped {} normals",
-                report.vertices_welded,
-                report.final_vertices,
-                report.degenerate_faces_removed,
-                report.final_triangles,
-                report.normals_flipped
-            );
+        let mut details = Vec::new();
+        details.push(format!("welded {} vertices (final: {})", report.vertices_welded, report.final_vertices));
+        if report.degenerate_faces_removed > 0 {
+            details.push(format!("removed {} degenerate faces", report.degenerate_faces_removed));
         }
+        if report.duplicate_faces_removed > 0 {
+            details.push(format!("removed {} duplicate faces", report.duplicate_faces_removed));
+        }
+        if report.internal_faces_removed > 0 {
+            details.push(format!("removed {} internal faces", report.internal_faces_removed));
+        }
+        if report.holes_capped > 0 {
+            details.push(format!("capped {} holes", report.holes_capped));
+        }
+        details.push(format!("final triangles: {}", report.final_triangles));
+        details.push(format!("flipped {} normals", report.normals_flipped));
+        println!("Repair report: {}", details.join(", "));
     }
 
     println!("Writing 3MF to: {}", output_path.display());

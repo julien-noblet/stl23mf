@@ -75,3 +75,61 @@ endsolid flawed
     assert_eq!(reloaded.vertex_count(), 4);
     assert_eq!(reloaded.triangle_count(), 2);
 }
+
+#[test]
+fn test_end_to_end_composite_repair_and_export() {
+    let dir = tempdir().expect("Failed to create tempdir");
+    let output_3mf = dir.path().join("repaired_composite.3mf");
+
+    let mut mesh = stl23mf::Mesh::new();
+    // Create vertices for unit cube
+    let v0 = mesh.add_vertex(0.0, 0.0, 0.0);
+    let v1 = mesh.add_vertex(10.0, 0.0, 0.0);
+    let v2 = mesh.add_vertex(10.0, 10.0, 0.0);
+    let v3 = mesh.add_vertex(0.0, 10.0, 0.0);
+    let v4 = mesh.add_vertex(0.0, 0.0, 10.0);
+    let v5 = mesh.add_vertex(10.0, 0.0, 10.0);
+    let v6 = mesh.add_vertex(10.0, 10.0, 10.0);
+    let v7 = mesh.add_vertex(0.0, 10.0, 10.0);
+
+    // 5 faces of cube with inverted winding (missing top face: hole)
+    mesh.add_triangle(v0, v1, v2); // inverted bottom
+    mesh.add_triangle(v0, v2, v3);
+    mesh.add_triangle(v0, v5, v1); // inverted front
+    mesh.add_triangle(v0, v4, v5);
+    mesh.add_triangle(v3, v2, v6); // inverted back
+    mesh.add_triangle(v3, v6, v7);
+    mesh.add_triangle(v0, v7, v4); // inverted left
+    mesh.add_triangle(v0, v3, v7);
+    mesh.add_triangle(v1, v6, v2); // inverted right
+    mesh.add_triangle(v1, v5, v6);
+
+    // Add identical duplicate of first triangle
+    mesh.add_triangle(v1, v2, v0);
+
+    // Add opposing pair (internal phantom face)
+    mesh.add_triangle(v0, v6, v2);
+    mesh.add_triangle(v0, v2, v6);
+
+    // Add degenerate collapsed triangle
+    mesh.add_triangle(v0, v0, v1);
+
+    assert_eq!(mesh.triangle_count(), 14);
+
+    let pipeline = RepairPipeline::new(RepairLevel::Light).with_weld_tolerance(1e-4);
+    let report = pipeline.apply(&mut mesh);
+
+    assert_eq!(report.degenerate_faces_removed, 1);
+    assert_eq!(report.duplicate_faces_removed, 3); // 1 duplicate + 2 opposing
+    assert_eq!(report.holes_capped, 1); // Capped top face (+2 triangles)
+    assert_eq!(report.final_triangles, 12);
+    assert!(report.normals_flipped > 0, "Inverted shell must be flipped outward");
+
+    // Write to 3MF and read back
+    write_3mf_to_file(&output_3mf, &mesh).expect("Write 3MF");
+    assert!(output_3mf.exists());
+
+    let reloaded = read_3mf_from_file(&output_3mf).expect("Reload 3MF");
+    assert_eq!(reloaded.vertex_count(), 8);
+    assert_eq!(reloaded.triangle_count(), 12);
+}

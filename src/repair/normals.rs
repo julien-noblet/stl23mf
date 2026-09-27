@@ -53,7 +53,11 @@ pub fn unify_normals(mesh: &mut Mesh) -> usize {
         visited[start_face] = true;
         queue.push_back(start_face);
 
+        let mut component_faces = Vec::new();
+
         while let Some(curr) = queue.pop_front() {
+            component_faces.push(curr);
+
             let curr_edges = {
                 let tri = &mesh.triangles[curr];
                 [
@@ -111,9 +115,146 @@ pub fn unify_normals(mesh: &mut Mesh) -> usize {
                 queue.push_back(nbr);
             }
         }
+
+        // Global outward orientation check for this component
+        let mut is_closed = true;
+        for &t_idx in &component_faces {
+            let tri = &mesh.triangles[t_idx];
+            let edges = [
+                (tri.v1.min(tri.v2), tri.v1.max(tri.v2)),
+                (tri.v2.min(tri.v3), tri.v2.max(tri.v3)),
+                (tri.v3.min(tri.v1), tri.v3.max(tri.v1)),
+            ];
+            for e in edges {
+                if edge_to_faces.get(&e).map(|f| f.len()).unwrap_or(0) == 1 {
+                    is_closed = false;
+                    break;
+                }
+            }
+            if !is_closed {
+                break;
+            }
+        }
+
+        let should_flip = if is_closed {
+            let vol = calculate_signed_volume(mesh, &component_faces);
+            vol < -1e-6
+        } else {
+            should_flip_open_component(mesh, &component_faces)
+        };
+
+        if should_flip {
+            for &t_idx in &component_faces {
+                let tri = &mut mesh.triangles[t_idx];
+                std::mem::swap(&mut tri.v2, &mut tri.v3);
+                flipped_count += 1;
+            }
+        }
     }
 
     flipped_count
+}
+
+fn calculate_signed_volume(mesh: &Mesh, component: &[usize]) -> f64 {
+    let mut vol = 0.0f64;
+    for &t_idx in component {
+        let tri = &mesh.triangles[t_idx];
+        let v1 = mesh.vertices[tri.v1 as usize];
+        let v2 = mesh.vertices[tri.v2 as usize];
+        let v3 = mesh.vertices[tri.v3 as usize];
+        let cross_x = (v2.y as f64) * (v3.z as f64) - (v2.z as f64) * (v3.y as f64);
+        let cross_y = (v2.z as f64) * (v3.x as f64) - (v2.x as f64) * (v3.z as f64);
+        let cross_z = (v2.x as f64) * (v3.y as f64) - (v2.y as f64) * (v3.x as f64);
+        vol += (v1.x as f64) * cross_x + (v1.y as f64) * cross_y + (v1.z as f64) * cross_z;
+    }
+    vol / 6.0
+}
+
+fn should_flip_open_component(mesh: &Mesh, component: &[usize]) -> bool {
+    if component.is_empty() {
+        return false;
+    }
+
+    // Compute centroid of component vertices
+    let mut cx = 0.0f64;
+    let mut cy = 0.0f64;
+    let mut cz = 0.0f64;
+    let mut vert_count = 0usize;
+
+    for &t_idx in component {
+        let tri = &mesh.triangles[t_idx];
+        for &v_idx in &[tri.v1, tri.v2, tri.v3] {
+            let v = mesh.vertices[v_idx as usize];
+            cx += v.x as f64;
+            cy += v.y as f64;
+            cz += v.z as f64;
+            vert_count += 1;
+        }
+    }
+
+    if vert_count == 0 {
+        return false;
+    }
+
+    cx /= vert_count as f64;
+    cy /= vert_count as f64;
+    cz /= vert_count as f64;
+
+    // Find the vertex furthest from the centroid
+    let mut max_dist_sq = -1.0f64;
+    let mut furthest_vert = 0u32;
+    let mut furthest_vec = [0.0f64; 3];
+
+    for &t_idx in component {
+        let tri = &mesh.triangles[t_idx];
+        for &v_idx in &[tri.v1, tri.v2, tri.v3] {
+            let v = mesh.vertices[v_idx as usize];
+            let dx = (v.x as f64) - cx;
+            let dy = (v.y as f64) - cy;
+            let dz = (v.z as f64) - cz;
+            let dist_sq = dx * dx + dy * dy + dz * dz;
+            if dist_sq > max_dist_sq {
+                max_dist_sq = dist_sq;
+                furthest_vert = v_idx;
+                furthest_vec = [dx, dy, dz];
+            }
+        }
+    }
+
+    // Outward normal test on triangles incident to furthest_vert
+    let mut best_dot = 0.0f64;
+    let mut max_abs_dot = 0.0f64;
+
+    for &t_idx in component {
+        let tri = &mesh.triangles[t_idx];
+        if tri.v1 == furthest_vert || tri.v2 == furthest_vert || tri.v3 == furthest_vert {
+            let v1 = mesh.vertices[tri.v1 as usize];
+            let v2 = mesh.vertices[tri.v2 as usize];
+            let v3 = mesh.vertices[tri.v3 as usize];
+            let e1 = [
+                (v2.x - v1.x) as f64,
+                (v2.y - v1.y) as f64,
+                (v2.z - v1.z) as f64,
+            ];
+            let e2 = [
+                (v3.x - v1.x) as f64,
+                (v3.y - v1.y) as f64,
+                (v3.z - v1.z) as f64,
+            ];
+            let n = [
+                e1[1] * e2[2] - e1[2] * e2[1],
+                e1[2] * e2[0] - e1[0] * e2[2],
+                e1[0] * e2[1] - e1[1] * e2[0],
+            ];
+            let dot = n[0] * furthest_vec[0] + n[1] * furthest_vec[1] + n[2] * furthest_vec[2];
+            if dot.abs() > max_abs_dot {
+                max_abs_dot = dot.abs();
+                best_dot = dot;
+            }
+        }
+    }
+
+    best_dot < -1e-5
 }
 
 #[cfg(test)]
@@ -154,5 +295,70 @@ mod tests {
 
         assert!(t1_has_2_to_0);
         assert!(t2_has_0_to_2);
+    }
+
+    #[test]
+    fn test_inverted_closed_cube_flipped_outward() {
+        let mut mesh = Mesh::new();
+        let v0 = mesh.add_vertex(0.0, 0.0, 0.0);
+        let v1 = mesh.add_vertex(1.0, 0.0, 0.0);
+        let v2 = mesh.add_vertex(1.0, 1.0, 0.0);
+        let v3 = mesh.add_vertex(0.0, 1.0, 0.0);
+        let v4 = mesh.add_vertex(0.0, 0.0, 1.0);
+        let v5 = mesh.add_vertex(1.0, 0.0, 1.0);
+        let v6 = mesh.add_vertex(1.0, 1.0, 1.0);
+        let v7 = mesh.add_vertex(0.0, 1.0, 1.0);
+
+        // Add 12 triangles of cube with deliberate INWARD orientation (negative volume)
+        mesh.add_triangle(v0, v1, v2); // inverted bottom
+        mesh.add_triangle(v0, v2, v3);
+        mesh.add_triangle(v4, v6, v5); // inverted top
+        mesh.add_triangle(v4, v7, v6);
+        mesh.add_triangle(v0, v5, v1); // inverted front
+        mesh.add_triangle(v0, v4, v5);
+        mesh.add_triangle(v3, v2, v6); // inverted back
+        mesh.add_triangle(v3, v6, v7);
+        mesh.add_triangle(v0, v7, v4); // inverted left
+        mesh.add_triangle(v0, v3, v7);
+        mesh.add_triangle(v1, v6, v2); // inverted right
+        mesh.add_triangle(v1, v5, v6);
+
+        let initial_vol = calculate_signed_volume(&mesh, &(0..12).collect::<Vec<_>>());
+        assert!(initial_vol < -0.9, "Initial volume must be negative: {}", initial_vol);
+
+        let flipped = unify_normals(&mut mesh);
+        assert_eq!(flipped, 12);
+
+        let final_vol = calculate_signed_volume(&mesh, &(0..12).collect::<Vec<_>>());
+        assert!(final_vol > 0.9, "Final volume must be positive (outward): {}", final_vol);
+    }
+
+    #[test]
+    fn test_inverted_open_box_flipped_outward() {
+        let mut mesh = Mesh::new();
+        // Unit box missing top face (z=1)
+        let v0 = mesh.add_vertex(0.0, 0.0, 0.0);
+        let v1 = mesh.add_vertex(1.0, 0.0, 0.0);
+        let v2 = mesh.add_vertex(1.0, 1.0, 0.0);
+        let v3 = mesh.add_vertex(0.0, 1.0, 0.0);
+        let v4 = mesh.add_vertex(0.0, 0.0, 1.0);
+        let v5 = mesh.add_vertex(1.0, 0.0, 1.0);
+        let v6 = mesh.add_vertex(1.0, 1.0, 1.0);
+        let v7 = mesh.add_vertex(0.0, 1.0, 1.0);
+
+        // Inverted bottom and 4 sides
+        mesh.add_triangle(v0, v1, v2);
+        mesh.add_triangle(v0, v2, v3);
+        mesh.add_triangle(v0, v5, v1);
+        mesh.add_triangle(v0, v4, v5);
+        mesh.add_triangle(v3, v2, v6);
+        mesh.add_triangle(v3, v6, v7);
+        mesh.add_triangle(v0, v7, v4);
+        mesh.add_triangle(v0, v3, v7);
+        mesh.add_triangle(v1, v6, v2);
+        mesh.add_triangle(v1, v5, v6);
+
+        let flipped = unify_normals(&mut mesh);
+        assert!(flipped > 0, "Should flip inverted open box outward");
     }
 }

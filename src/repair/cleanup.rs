@@ -15,6 +15,247 @@ pub fn remove_degenerate_faces(mesh: &mut Mesh) -> usize {
     initial_count - mesh.triangles.len()
 }
 
+/// Removes duplicate triangles and opposing back-to-back triangle pairs.
+///
+/// If two triangles share identical vertex indices with the same cyclic winding order,
+/// the redundant duplicate is discarded.
+/// If two triangles share identical vertex indices with opposite cyclic winding orders,
+/// both opposing triangles are removed to eliminate phantom internal walls and heal edge degrees.
+///
+/// Returns the number of duplicate/opposing faces removed.
+pub fn remove_duplicate_faces(mesh: &mut Mesh) -> usize {
+    if mesh.triangles.is_empty() {
+        return 0;
+    }
+
+    // Canonical key: (min, mid, max) -> (Vec<forward_indices>, Vec<reverse_indices>)
+    let mut face_groups: HashMap<(u32, u32, u32), (Vec<usize>, Vec<usize>)> = HashMap::new();
+
+    for (t_idx, tri) in mesh.triangles.iter().enumerate() {
+        if tri.v1 == tri.v2 || tri.v2 == tri.v3 || tri.v3 == tri.v1 {
+            continue;
+        }
+
+        let mut sorted = [tri.v1, tri.v2, tri.v3];
+        sorted.sort_unstable();
+        let (u1, u2, u3) = (sorted[0], sorted[1], sorted[2]);
+
+        // Check if winding order matches canonical cycle (u1 -> u2 -> u3)
+        let is_forward = (tri.v1 == u1 && tri.v2 == u2 && tri.v3 == u3)
+            || (tri.v1 == u2 && tri.v2 == u3 && tri.v3 == u1)
+            || (tri.v1 == u3 && tri.v2 == u1 && tri.v3 == u2);
+
+        let entry = face_groups.entry((u1, u2, u3)).or_default();
+        if is_forward {
+            entry.0.push(t_idx);
+        } else {
+            entry.1.push(t_idx);
+        }
+    }
+
+    let mut to_remove = vec![false; mesh.triangles.len()];
+    let mut removed_count = 0;
+
+    for (_key, (forward, reverse)) in face_groups {
+        // Redundant duplicates in the same direction: keep at most one
+        if forward.len() > 1 {
+            for &idx in &forward[1..] {
+                to_remove[idx] = true;
+                removed_count += 1;
+            }
+        }
+        if reverse.len() > 1 {
+            for &idx in &reverse[1..] {
+                to_remove[idx] = true;
+                removed_count += 1;
+            }
+        }
+
+        // If both forward and reverse faces exist, they form opposing back-to-back pairs
+        let surviving_fwd = !forward.is_empty();
+        let surviving_rev = !reverse.is_empty();
+        if surviving_fwd && surviving_rev {
+            // Remove the remaining canonical forward face and reverse face
+            let fwd_idx = forward[0];
+            let rev_idx = reverse[0];
+            if !to_remove[fwd_idx] {
+                to_remove[fwd_idx] = true;
+                removed_count += 1;
+            }
+            if !to_remove[rev_idx] {
+                to_remove[rev_idx] = true;
+                removed_count += 1;
+            }
+        }
+    }
+
+    if removed_count == 0 {
+        return 0;
+    }
+
+    let mut idx = 0;
+    mesh.triangles.retain(|_| {
+        let keep = !to_remove[idx];
+        idx += 1;
+        keep
+    });
+
+    removed_count
+}
+
+/// Identifies closed boundary loops of open edges (degree 1) and triangulates them
+/// to seal holes without modifying existing vertex coordinates or lowering resolution.
+///
+/// Only loops with length between 3 and `max_loop_size` are capped.
+/// Returns the number of holes capped.
+pub fn cap_boundary_holes(mesh: &mut Mesh, max_loop_size: usize) -> usize {
+    if mesh.triangles.is_empty() {
+        return 0;
+    }
+
+    let max_size = if max_loop_size < 3 { 64 } else { max_loop_size };
+
+    // Step 1: Count undirected edge occurrences
+    let mut edge_counts: HashMap<(u32, u32), usize> = HashMap::new();
+    for tri in &mesh.triangles {
+        let u_edges = [
+            (tri.v1.min(tri.v2), tri.v1.max(tri.v2)),
+            (tri.v2.min(tri.v3), tri.v2.max(tri.v3)),
+            (tri.v3.min(tri.v1), tri.v3.max(tri.v1)),
+        ];
+        for e in u_edges {
+            *edge_counts.entry(e).or_default() += 1;
+        }
+    }
+
+    // Step 2: Collect boundary directed edges (edges appearing in exactly 1 triangle)
+    let mut outgoing: HashMap<u32, Vec<u32>> = HashMap::new();
+    for tri in &mesh.triangles {
+        let directed_edges = [
+            (tri.v1, tri.v2),
+            (tri.v2, tri.v3),
+            (tri.v3, tri.v1),
+        ];
+        for (u, v) in directed_edges {
+            let canon = (u.min(v), u.max(v));
+            if edge_counts.get(&canon) == Some(&1) {
+                outgoing.entry(u).or_default().push(v);
+            }
+        }
+    }
+
+    if outgoing.is_empty() {
+        return 0;
+    }
+
+    // Step 3: Trace closed boundary loops
+    let mut visited_edges: HashSet<(u32, u32)> = HashSet::new();
+    let mut holes_capped = 0;
+    let mut new_triangles = Vec::new();
+
+    let mut existing_faces: HashSet<(u32, u32, u32)> =
+        HashSet::with_capacity(mesh.triangles.len() + 64);
+    for tri in &mesh.triangles {
+        let mut sorted = [tri.v1, tri.v2, tri.v3];
+        sorted.sort_unstable();
+        existing_faces.insert((sorted[0], sorted[1], sorted[2]));
+    }
+
+    let mut start_vertices: Vec<u32> = outgoing.keys().copied().collect();
+    start_vertices.sort_unstable();
+
+    for &start_u in &start_vertices {
+        let targets = match outgoing.get(&start_u) {
+            Some(t) => t.clone(),
+            None => continue,
+        };
+
+        for target_v in targets {
+            if visited_edges.contains(&(start_u, target_v)) {
+                continue;
+            }
+
+            // Trace loop
+            let mut loop_verts = Vec::new();
+            loop_verts.push(start_u);
+            visited_edges.insert((start_u, target_v));
+
+            let mut curr = target_v;
+            let mut is_closed = false;
+
+            while loop_verts.len() <= max_size {
+                if curr == start_u {
+                    is_closed = true;
+                    break;
+                }
+
+                // Check for self-intersection before reaching start_u
+                if loop_verts.contains(&curr) {
+                    break;
+                }
+
+                loop_verts.push(curr);
+
+                // Find next edge from curr
+                let next_candidates = match outgoing.get(&curr) {
+                    Some(c) => c,
+                    None => break,
+                };
+
+                let unvisited: Vec<u32> = next_candidates
+                    .iter()
+                    .copied()
+                    .filter(|&w| !visited_edges.contains(&(curr, w)))
+                    .collect();
+
+                if unvisited.len() == 1 {
+                    let next = unvisited[0];
+                    visited_edges.insert((curr, next));
+                    curr = next;
+                } else {
+                    break;
+                }
+            }
+
+            if is_closed && loop_verts.len() >= 3 && loop_verts.len() <= max_size {
+                // Triangulate loop using fan from loop_verts[0]
+                let k = loop_verts.len();
+                let v0 = loop_verts[0];
+                let mut candidates = Vec::new();
+                let mut any_duplicate = false;
+
+                for i in 1..k - 1 {
+                    let v_curr = loop_verts[i];
+                    let v_next = loop_verts[i + 1];
+                    let mut sorted = [v0, v_next, v_curr];
+                    sorted.sort_unstable();
+                    if existing_faces.contains(&(sorted[0], sorted[1], sorted[2])) {
+                        any_duplicate = true;
+                        break;
+                    }
+                    candidates.push(crate::mesh::Triangle::new(v0, v_next, v_curr));
+                }
+
+                if !any_duplicate && !candidates.is_empty() {
+                    for tri in &candidates {
+                        let mut sorted = [tri.v1, tri.v2, tri.v3];
+                        sorted.sort_unstable();
+                        existing_faces.insert((sorted[0], sorted[1], sorted[2]));
+                    }
+                    new_triangles.extend(candidates);
+                    holes_capped += 1;
+                }
+            }
+        }
+    }
+
+    if !new_triangles.is_empty() {
+        mesh.triangles.extend(new_triangles);
+    }
+
+    holes_capped
+}
+
 /// Detects and removes non-manifold internal sheets/fins from the mesh.
 /// A non-manifold internal sheet is a connected component of triangles linked by 2-manifold edges
 /// whose constituent triangles are coplanar and all of whose boundary edges connect to non-manifold
@@ -280,5 +521,70 @@ mod tests {
         let removed = remove_non_manifold_sheets(&mut mesh);
         assert_eq!(removed, 0);
         assert_eq!(mesh.triangle_count(), 2);
+    }
+
+    #[test]
+    fn test_remove_identical_duplicate_faces() {
+        let mut mesh = Mesh::new();
+        let v0 = mesh.add_vertex(0.0, 0.0, 0.0);
+        let v1 = mesh.add_vertex(1.0, 0.0, 0.0);
+        let v2 = mesh.add_vertex(0.0, 1.0, 0.0);
+
+        // Same triangle twice (cyclic shift: 0->1->2 and 1->2->0)
+        mesh.add_triangle(v0, v1, v2);
+        mesh.add_triangle(v1, v2, v0);
+
+        assert_eq!(mesh.triangle_count(), 2);
+        let removed = remove_duplicate_faces(&mut mesh);
+        assert_eq!(removed, 1);
+        assert_eq!(mesh.triangle_count(), 1);
+    }
+
+    #[test]
+    fn test_remove_opposing_back_to_back_faces() {
+        let mut mesh = Mesh::new();
+        let v0 = mesh.add_vertex(0.0, 0.0, 0.0);
+        let v1 = mesh.add_vertex(1.0, 0.0, 0.0);
+        let v2 = mesh.add_vertex(0.0, 1.0, 0.0);
+
+        // Forward (0, 1, 2) and Reverse (0, 2, 1)
+        mesh.add_triangle(v0, v1, v2);
+        mesh.add_triangle(v0, v2, v1);
+
+        assert_eq!(mesh.triangle_count(), 2);
+        let removed = remove_duplicate_faces(&mut mesh);
+        assert_eq!(removed, 2);
+        assert_eq!(mesh.triangle_count(), 0);
+    }
+
+    #[test]
+    fn test_cap_boundary_holes_on_open_cube() {
+        let mut mesh = Mesh::new();
+        let v0 = mesh.add_vertex(0.0, 0.0, 0.0);
+        let v1 = mesh.add_vertex(1.0, 0.0, 0.0);
+        let v2 = mesh.add_vertex(1.0, 1.0, 0.0);
+        let v3 = mesh.add_vertex(0.0, 1.0, 0.0);
+        let v4 = mesh.add_vertex(0.0, 0.0, 1.0);
+        let v5 = mesh.add_vertex(1.0, 0.0, 1.0);
+        let v6 = mesh.add_vertex(1.0, 1.0, 1.0);
+        let v7 = mesh.add_vertex(0.0, 1.0, 1.0);
+
+        // 5 faces of unit cube (bottom, front, back, left, right) - top missing
+        mesh.add_triangle(v0, v2, v1);
+        mesh.add_triangle(v0, v3, v2);
+        mesh.add_triangle(v0, v1, v5);
+        mesh.add_triangle(v0, v5, v4);
+        mesh.add_triangle(v3, v6, v2);
+        mesh.add_triangle(v3, v7, v6);
+        mesh.add_triangle(v0, v4, v7);
+        mesh.add_triangle(v0, v7, v3);
+        mesh.add_triangle(v1, v2, v6);
+        mesh.add_triangle(v1, v6, v5);
+
+        assert_eq!(mesh.triangle_count(), 10);
+
+        let capped = cap_boundary_holes(&mut mesh, 64);
+        assert_eq!(capped, 1);
+        assert_eq!(mesh.triangle_count(), 12);
     }
 }
