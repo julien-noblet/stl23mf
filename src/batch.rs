@@ -640,7 +640,7 @@ impl BatchProcessor {
                                             false
                                         } else {
                                             let msg = format!(
-                                                "File '{}': repair level 'max' reached but mesh is still non-manifold ({}). Attempt QEM simplification (--simplify extra-high)?",
+                                                "File '{}': repair level 'ultra' reached but mesh is still non-manifold ({}). Attempt QEM simplification (--simplify extra-high)?",
                                                 entry.relative_path.display(),
                                                 health.defect_description()
                                             );

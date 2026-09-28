@@ -2,16 +2,19 @@ pub mod cleanup;
 pub mod diagnostics;
 pub mod normals;
 pub mod simplify;
+pub mod voxel;
 pub mod welding;
 
 pub use diagnostics::MeshHealth;
 
 pub use cleanup::{
-    cap_boundary_holes, prune_orphan_islands, remove_degenerate_faces, remove_duplicate_faces,
-    remove_non_manifold_sheets, split_tangent_seams,
+    cap_boundary_holes, cap_boundary_holes_advanced, decouple_non_manifold_edges,
+    prune_open_surface_shells, prune_orphan_islands, remove_degenerate_faces,
+    remove_duplicate_faces, remove_non_manifold_sheets, split_tangent_seams, stitch_boundary_gaps,
 };
 pub use normals::unify_normals;
 pub use simplify::{simplify_mesh, SimplifyOptions, SimplifyPreset, SymMat};
+pub use voxel::voxel_remesh;
 pub use welding::{compact_vertices, weld_vertices};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -54,16 +57,20 @@ pub enum RepairLevel {
     Light,
     Medium,
     Max,
+    Extra,
+    Ultra,
 }
 
 impl RepairLevel {
-    /// Returns the next higher repair level, or None if already at Max.
+    /// Returns the next higher repair level, or None if already at Ultra.
     pub fn next_level(&self) -> Option<RepairLevel> {
         match self {
             RepairLevel::None => Some(RepairLevel::Light),
             RepairLevel::Light => Some(RepairLevel::Medium),
             RepairLevel::Medium => Some(RepairLevel::Max),
-            RepairLevel::Max => None,
+            RepairLevel::Max => Some(RepairLevel::Extra),
+            RepairLevel::Extra => Some(RepairLevel::Ultra),
+            RepairLevel::Ultra => None,
         }
     }
 }
@@ -75,6 +82,8 @@ impl std::fmt::Display for RepairLevel {
             RepairLevel::Light => write!(f, "light"),
             RepairLevel::Medium => write!(f, "medium"),
             RepairLevel::Max => write!(f, "max"),
+            RepairLevel::Extra => write!(f, "extra"),
+            RepairLevel::Ultra => write!(f, "ultra"),
         }
     }
 }
@@ -88,8 +97,10 @@ impl std::str::FromStr for RepairLevel {
             "light" | "1" | "level-1" => Ok(RepairLevel::Light),
             "medium" | "med" => Ok(RepairLevel::Medium),
             "max" | "2" | "level-2" | "full" => Ok(RepairLevel::Max),
+            "extra" | "3" | "level-3" => Ok(RepairLevel::Extra),
+            "ultra" | "4" | "level-4" => Ok(RepairLevel::Ultra),
             other => Err(format!(
-                "Unknown repair level '{}'. Valid levels: none, light, medium, max",
+                "Unknown repair level '{}'. Valid levels: none, light, medium, max, extra, ultra",
                 other
             )),
         }
@@ -192,15 +203,77 @@ impl RepairPipeline {
                 compact_vertices(m);
             }
             let seams = split_tangent_seams(m);
-            if seams > 0 {
+            let decoupled = decouple_non_manifold_edges(m);
+            if seams > 0 || decoupled > 0 {
                 compact_vertices(m);
             }
-            let n_extra = if islands > 0 || seams > 0 {
+            let h_extra = cap_boundary_holes_advanced(m, 0);
+            if h_extra > 0 {
+                compact_vertices(m);
+            }
+            let n_extra = if islands > 0 || seams > 0 || decoupled > 0 || h_extra > 0 {
                 unify_normals(m)
             } else {
                 0
             };
-            (w, deg, dup, int, h, islands, seams, n + n_extra)
+            (
+                w,
+                deg,
+                dup,
+                int,
+                h + h_extra,
+                islands,
+                seams + decoupled,
+                n + n_extra,
+            )
+        };
+
+        let apply_extra_pass = |m: &mut crate::mesh::Mesh,
+                                weld_tol: f32,
+                                min_island: usize|
+         -> (usize, usize, usize, usize, usize, usize, usize, usize) {
+            let (w, deg, dup, int, h, isl, s, n) = apply_medium_pass(m, weld_tol, min_island);
+            let stitched = stitch_boundary_gaps(m, 0.05);
+            let w_extra = if stitched > 0 {
+                compact_vertices(m);
+                weld_vertices(m, weld_tol)
+            } else {
+                0
+            };
+            let pruned = prune_open_surface_shells(m, 0.001);
+            if pruned > 0 {
+                compact_vertices(m);
+            }
+            let h_extra = if stitched > 0 || pruned > 0 {
+                cap_boundary_holes_advanced(m, 0)
+            } else {
+                0
+            };
+            let decoupled = if stitched > 0 || h_extra > 0 {
+                let d = decouple_non_manifold_edges(m);
+                if d > 0 {
+                    compact_vertices(m);
+                }
+                d
+            } else {
+                0
+            };
+            let n_extra = if stitched > 0 || pruned > 0 || h_extra > 0 || decoupled > 0 {
+                compact_vertices(m);
+                unify_normals(m)
+            } else {
+                0
+            };
+            (
+                w + w_extra,
+                deg,
+                dup,
+                int,
+                h + h_extra + (stitched / 2),
+                isl + pruned,
+                s + decoupled,
+                n + n_extra,
+            )
         };
 
         match self.level {
@@ -265,6 +338,45 @@ impl RepairPipeline {
                     }
                 }
             }
+            RepairLevel::Extra => {
+                let (w, deg, dup, int, h, isl, s, n) =
+                    apply_extra_pass(mesh, self.weld_tolerance, self.min_island_faces);
+                total_welded += w;
+                total_degenerate += deg;
+                total_duplicate += dup;
+                total_internal += int;
+                total_holes += h;
+                total_islands += isl;
+                total_seams += s;
+                total_normals_flipped += n;
+
+                if let Some(ref opts) = self.simplify_options {
+                    let simp = simplify_mesh(mesh, opts);
+                    total_simplified += simp;
+                    if simp > 0 {
+                        let (w2, deg2, dup2, int2, h2, isl2, s2, n2) =
+                            apply_extra_pass(mesh, self.weld_tolerance, self.min_island_faces);
+                        total_welded += w2;
+                        total_degenerate += deg2;
+                        total_duplicate += dup2;
+                        total_internal += int2;
+                        total_holes += h2;
+                        total_islands += isl2;
+                        total_seams += s2;
+                        total_normals_flipped += n2;
+                    }
+                }
+            }
+            RepairLevel::Ultra => {
+                voxel_remesh(mesh, 256);
+                compact_vertices(mesh);
+                total_normals_flipped += unify_normals(mesh);
+
+                if let Some(ref opts) = self.simplify_options {
+                    let simp = simplify_mesh(mesh, opts);
+                    total_simplified += simp;
+                }
+            }
         }
 
         RepairReport {
@@ -322,10 +434,15 @@ impl RepairPipeline {
             compact_vertices(mesh);
         }
         let seams = split_tangent_seams(mesh);
-        if seams > 0 {
+        let decoupled = decouple_non_manifold_edges(mesh);
+        if seams > 0 || decoupled > 0 {
             compact_vertices(mesh);
         }
-        let n = if islands > 0 || seams > 0 {
+        let h = cap_boundary_holes_advanced(mesh, 0);
+        if h > 0 {
+            compact_vertices(mesh);
+        }
+        let n = if islands > 0 || seams > 0 || decoupled > 0 || h > 0 {
             unify_normals(mesh)
         } else {
             0
@@ -339,9 +456,9 @@ impl RepairPipeline {
             degenerate_faces_removed: 0,
             duplicate_faces_removed: 0,
             internal_faces_removed: 0,
-            holes_capped: 0,
+            holes_capped: h,
             islands_removed: islands,
-            seams_split: seams,
+            seams_split: seams + decoupled,
             normals_flipped: n,
             triangles_simplified: 0,
         }
@@ -369,6 +486,83 @@ impl RepairPipeline {
             duplicate_faces_removed: 0,
             internal_faces_removed: 0,
             holes_capped: h,
+            islands_removed: 0,
+            seams_split: 0,
+            normals_flipped: n,
+            triangles_simplified: 0,
+        }
+    }
+
+    /// Incrementally escalates a mesh that has undergone Max repair to Extra repair
+    /// (adaptive boundary edge stitching across gaps and open-shell pruning).
+    pub fn escalate_to_extra(&self, mesh: &mut crate::mesh::Mesh) -> RepairReport {
+        let initial_vertices = mesh.vertex_count();
+        let initial_triangles = mesh.triangle_count();
+        let stitched = stitch_boundary_gaps(mesh, 0.05);
+        let mut w = 0;
+        if stitched > 0 {
+            compact_vertices(mesh);
+            w = weld_vertices(mesh, self.weld_tolerance);
+        }
+        let pruned = prune_open_surface_shells(mesh, 0.001);
+        if pruned > 0 {
+            compact_vertices(mesh);
+        }
+        let h_extra = if stitched > 0 || pruned > 0 {
+            cap_boundary_holes_advanced(mesh, 0)
+        } else {
+            0
+        };
+        let decoupled = if stitched > 0 || h_extra > 0 {
+            let d = decouple_non_manifold_edges(mesh);
+            if d > 0 {
+                compact_vertices(mesh);
+            }
+            d
+        } else {
+            0
+        };
+        let n = if stitched > 0 || pruned > 0 || h_extra > 0 || decoupled > 0 {
+            compact_vertices(mesh);
+            unify_normals(mesh)
+        } else {
+            0
+        };
+        RepairReport {
+            initial_vertices,
+            final_vertices: mesh.vertex_count(),
+            vertices_welded: w,
+            initial_triangles,
+            final_triangles: mesh.triangle_count(),
+            degenerate_faces_removed: 0,
+            duplicate_faces_removed: 0,
+            internal_faces_removed: 0,
+            holes_capped: h_extra + (stitched / 2),
+            islands_removed: pruned,
+            seams_split: decoupled,
+            normals_flipped: n,
+            triangles_simplified: 0,
+        }
+    }
+
+    /// Incrementally escalates a mesh that has undergone Extra repair to Ultra repair
+    /// (volumetric Signed Distance Field reconstruction and Marching Cubes 2-manifold extraction).
+    pub fn escalate_to_ultra(&self, mesh: &mut crate::mesh::Mesh) -> RepairReport {
+        let initial_vertices = mesh.vertex_count();
+        let initial_triangles = mesh.triangle_count();
+        let _new_tris = voxel_remesh(mesh, 256);
+        compact_vertices(mesh);
+        let n = unify_normals(mesh);
+        RepairReport {
+            initial_vertices,
+            final_vertices: mesh.vertex_count(),
+            vertices_welded: 0,
+            initial_triangles,
+            final_triangles: mesh.triangle_count(),
+            degenerate_faces_removed: 0,
+            duplicate_faces_removed: 0,
+            internal_faces_removed: 0,
+            holes_capped: 0,
             islands_removed: 0,
             seams_split: 0,
             normals_flipped: n,
@@ -442,6 +636,8 @@ impl RepairPipeline {
             RepairLevel::Light => self.escalate_to_light(mesh),
             RepairLevel::Medium => self.escalate_to_medium(mesh),
             RepairLevel::Max => self.escalate_to_max(mesh),
+            RepairLevel::Extra => self.escalate_to_extra(mesh),
+            RepairLevel::Ultra => self.escalate_to_ultra(mesh),
         }
     }
 }
@@ -639,7 +835,9 @@ mod tests {
         assert_eq!(RepairLevel::None.next_level(), Some(RepairLevel::Light));
         assert_eq!(RepairLevel::Light.next_level(), Some(RepairLevel::Medium));
         assert_eq!(RepairLevel::Medium.next_level(), Some(RepairLevel::Max));
-        assert_eq!(RepairLevel::Max.next_level(), None);
+        assert_eq!(RepairLevel::Max.next_level(), Some(RepairLevel::Extra));
+        assert_eq!(RepairLevel::Extra.next_level(), Some(RepairLevel::Ultra));
+        assert_eq!(RepairLevel::Ultra.next_level(), None);
     }
 
     #[test]
@@ -713,6 +911,30 @@ mod tests {
         assert_eq!(r_med.islands_removed, 1);
         assert_eq!(mesh.triangle_count(), 12);
         assert!(MeshHealth::analyze(&mesh).is_watertight);
+    }
+
+    #[test]
+    fn test_incremental_escalate_to_extra() {
+        let mut mesh = Mesh::new();
+        // Two adjacent quads with 0.02 seam gap
+        let v0 = mesh.add_vertex(0.0, 0.0, 0.0);
+        let v1 = mesh.add_vertex(1.0, 0.0, 0.0);
+        let v2 = mesh.add_vertex(1.0, 1.0, 0.0);
+        let v3 = mesh.add_vertex(0.0, 1.0, 0.0);
+        mesh.add_triangle(v0, v1, v2);
+        mesh.add_triangle(v0, v2, v3);
+
+        let v4 = mesh.add_vertex(1.02, 0.0, 0.0);
+        let v5 = mesh.add_vertex(2.02, 0.0, 0.0);
+        let v6 = mesh.add_vertex(2.02, 1.0, 0.0);
+        let v7 = mesh.add_vertex(1.02, 1.0, 0.0);
+        mesh.add_triangle(v4, v5, v6);
+        mesh.add_triangle(v4, v6, v7);
+
+        let pipeline = RepairPipeline::new(RepairLevel::Extra);
+        let report = pipeline.escalate_to_extra(&mut mesh);
+        assert_eq!(mesh.triangle_count(), 6);
+        assert!(report.holes_capped > 0);
     }
 
     #[test]

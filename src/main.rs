@@ -26,7 +26,7 @@ pub struct Cli {
     #[arg(short, long)]
     pub force: bool,
 
-    /// Repair level to apply: none, light, medium, max
+    /// Repair level to apply: none, light, medium, max, extra, ultra
     #[arg(short, long, default_value = "light", value_name = "LEVEL")]
     pub repair: String,
 
@@ -265,7 +265,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 false
             } else {
                 print!(
-                    "Repair level 'max' reached but mesh is still non-manifold ({}). Attempt QEM mesh simplification (--simplify extra-high)? [y/N]: ",
+                    "Repair level 'ultra' reached but mesh is still non-manifold ({}). Attempt QEM mesh simplification (--simplify extra-high)? [y/N]: ",
                     health.defect_description()
                 );
                 let _ = std::io::stdout().flush();
