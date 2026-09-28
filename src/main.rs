@@ -4,7 +4,8 @@ use std::process;
 
 use clap::Parser;
 use stl23mf::batch::{BatchProcessor, StdinPrompt};
-use stl23mf::io::{load_mesh, write_3mf_to_file};
+use stl23mf::io::{load_mesh_with_thumbnail, write_3mf_to_file_with_thumbnail};
+use stl23mf::thumbnail::{generate_thumbnail, preview_thumbnail, ThumbnailOptions};
 use stl23mf::{MeshHealth, RepairLevel, RepairPipeline, RepairReport, SimplifyOptions, SimplifyPreset};
 
 #[derive(Parser, Debug, Clone)]
@@ -58,6 +59,18 @@ pub struct Cli {
     /// Disable interactive prompts and keep the requested repair level without escalation
     #[arg(long, conflicts_with = "auto_heal")]
     pub non_interactive: bool,
+
+    /// Preview generated or existing 3MF thumbnail (in terminal or default image viewer)
+    #[arg(long)]
+    pub preview: bool,
+
+    /// Force regeneration of 3MF thumbnail even if source 3MF already contains one
+    #[arg(long, conflicts_with = "no_thumbnail")]
+    pub regenerate_thumbnail: bool,
+
+    /// Disable generation and inclusion of thumbnail in exported 3MF
+    #[arg(long, conflicts_with = "regenerate_thumbnail")]
+    pub no_thumbnail: bool,
 
     /// Increase output verbosity (-v: stage progress & diagnostics, -vv: algorithmic metrics, -vvv: deep debug traces)
     #[arg(short, long, action = clap::ArgAction::Count)]
@@ -148,6 +161,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             .with_force(cli.force)
             .with_auto_heal(cli.auto_heal)
             .with_non_interactive(cli.non_interactive)
+            .with_thumbnail_options(cli.no_thumbnail, cli.regenerate_thumbnail, cli.preview)
             .with_verbose(cli.verbose);
 
         let mut prompt = StdinPrompt;
@@ -176,7 +190,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         println!("Loading mesh from: {}", cli.input.display());
     }
 
-    let mut mesh = load_mesh(&cli.input)?;
+    let (mut mesh, existing_thumbnail) = load_mesh_with_thumbnail(&cli.input)?;
 
     println!(
         "Loaded mesh: {} vertices, {} triangles",
@@ -312,8 +326,63 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         println!("{}", health.summary_line());
     }
 
+    let can_prompt = !cli.non_interactive && std::io::stdin().is_terminal();
+    let thumbnail_data = if cli.no_thumbnail {
+        None
+    } else if let Some(existing) = existing_thumbnail {
+        if cli.regenerate_thumbnail {
+            Some(generate_thumbnail(&mesh, &ThumbnailOptions::default())?)
+        } else if cli.non_interactive || cli.auto_heal || !can_prompt {
+            Some(existing)
+        } else {
+            print!("Source 3MF contains an existing thumbnail. Regenerate new isometric thumbnail? [y/N]: ");
+            std::io::stdout().flush()?;
+            let mut input = String::new();
+            if std::io::stdin().read_line(&mut input).is_ok() {
+                let trimmed = input.trim().to_lowercase();
+                if trimmed == "y" || trimmed == "yes" || trimmed == "o" || trimmed == "oui" {
+                    Some(generate_thumbnail(&mesh, &ThumbnailOptions::default())?)
+                } else {
+                    Some(existing)
+                }
+            } else {
+                Some(existing)
+            }
+        }
+    } else if cli.non_interactive || cli.auto_heal || !can_prompt {
+        Some(generate_thumbnail(&mesh, &ThumbnailOptions::default())?)
+    } else {
+        print!("Generate 3MF preview thumbnail? [Y/n]: ");
+        std::io::stdout().flush()?;
+        let mut input = String::new();
+        if std::io::stdin().read_line(&mut input).is_ok() {
+            let trimmed = input.trim().to_lowercase();
+            if trimmed.is_empty()
+                || trimmed == "y"
+                || trimmed == "yes"
+                || trimmed == "o"
+                || trimmed == "oui"
+            {
+                Some(generate_thumbnail(&mesh, &ThumbnailOptions::default())?)
+            } else {
+                None
+            }
+        } else {
+            Some(generate_thumbnail(&mesh, &ThumbnailOptions::default())?)
+        }
+    };
+
+    if cli.preview {
+        if let Some(ref thumb) = thumbnail_data {
+            let _ = preview_thumbnail(thumb);
+        } else {
+            let temp_thumb = generate_thumbnail(&mesh, &ThumbnailOptions::default())?;
+            let _ = preview_thumbnail(&temp_thumb);
+        }
+    }
+
     println!("Writing 3MF to: {}", output_path.display());
-    write_3mf_to_file(&output_path, &mesh)?;
+    write_3mf_to_file_with_thumbnail(&output_path, &mesh, thumbnail_data.as_deref())?;
 
     println!("Operation completed successfully.");
     Ok(())
@@ -369,5 +438,23 @@ mod tests {
         );
         // Ensure Ultra is NEVER in the auto-heal escalation sequence
         assert!(!visited.contains(&RepairLevel::Ultra));
+    }
+
+    #[test]
+    fn test_cli_parsing_thumbnail_options() {
+        let args = ["stl23mf", "model.stl", "--preview", "--regenerate-thumbnail"];
+        let cli = Cli::try_parse_from(args).unwrap();
+        assert!(cli.preview);
+        assert!(cli.regenerate_thumbnail);
+        assert!(!cli.no_thumbnail);
+
+        let args_no_thumb = ["stl23mf", "model.stl", "--no-thumbnail"];
+        let cli_no_thumb = Cli::try_parse_from(args_no_thumb).unwrap();
+        assert!(cli_no_thumb.no_thumbnail);
+        assert!(!cli_no_thumb.regenerate_thumbnail);
+
+        // regenerate-thumbnail and no-thumbnail conflict
+        let args_conflict = ["stl23mf", "model.stl", "--regenerate-thumbnail", "--no-thumbnail"];
+        assert!(Cli::try_parse_from(args_conflict).is_err());
     }
 }

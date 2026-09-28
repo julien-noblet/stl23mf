@@ -21,39 +21,91 @@ const CONTENT_TYPES_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </Types>
 "#;
 
+const CONTENT_TYPES_WITH_THUMBNAIL_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>
+  <Default Extension="png" ContentType="image/png"/>
+</Types>
+"#;
+
 const RELS_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>
 </Relationships>
 "#;
 
+const RELS_WITH_THUMBNAIL_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>
+  <Relationship Target="/Metadata/thumbnail.png" Id="rel1" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail"/>
+</Relationships>
+"#;
+
 pub fn write_3mf_to_file<P: AsRef<Path>>(path: P, mesh: &Mesh) -> Result<()> {
+    write_3mf_to_file_with_thumbnail(path, mesh, None)
+}
+
+pub fn write_3mf_to_file_with_thumbnail<P: AsRef<Path>>(
+    path: P,
+    mesh: &Mesh,
+    thumbnail: Option<&[u8]>,
+) -> Result<()> {
     let file = File::create(path)?;
-    write_3mf(file, mesh)
+    write_3mf_with_thumbnail(file, mesh, thumbnail)
 }
 
 pub fn write_3mf_to_bytes(mesh: &Mesh) -> Result<Vec<u8>> {
+    write_3mf_to_bytes_with_thumbnail(mesh, None)
+}
+
+pub fn write_3mf_to_bytes_with_thumbnail(
+    mesh: &Mesh,
+    thumbnail: Option<&[u8]>,
+) -> Result<Vec<u8>> {
     let mut cursor = Cursor::new(Vec::new());
-    write_3mf(&mut cursor, mesh)?;
+    write_3mf_with_thumbnail(&mut cursor, mesh, thumbnail)?;
     Ok(cursor.into_inner())
 }
 
 pub fn write_3mf<W: Write + Seek>(writer: W, mesh: &Mesh) -> Result<()> {
+    write_3mf_with_thumbnail(writer, mesh, None)
+}
+
+pub fn write_3mf_with_thumbnail<W: Write + Seek>(
+    writer: W,
+    mesh: &Mesh,
+    thumbnail: Option<&[u8]>,
+) -> Result<()> {
     let mut zip = ZipWriter::new(writer);
     let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
 
     // 1. [Content_Types].xml
     zip.start_file("[Content_Types].xml", options)?;
-    zip.write_all(CONTENT_TYPES_XML.as_bytes())?;
+    if thumbnail.is_some() {
+        zip.write_all(CONTENT_TYPES_WITH_THUMBNAIL_XML.as_bytes())?;
+    } else {
+        zip.write_all(CONTENT_TYPES_XML.as_bytes())?;
+    }
 
     // 2. _rels/.rels
     zip.start_file("_rels/.rels", options)?;
-    zip.write_all(RELS_XML.as_bytes())?;
+    if thumbnail.is_some() {
+        zip.write_all(RELS_WITH_THUMBNAIL_XML.as_bytes())?;
+    } else {
+        zip.write_all(RELS_XML.as_bytes())?;
+    }
 
     // 3. 3D/3dmodel.model
     zip.start_file("3D/3dmodel.model", options)?;
     let model_xml = generate_model_xml(mesh);
     zip.write_all(model_xml.as_bytes())?;
+
+    // 4. Metadata/thumbnail.png if provided
+    if let Some(thumb_data) = thumbnail {
+        zip.start_file("Metadata/thumbnail.png", options)?;
+        zip.write_all(thumb_data)?;
+    }
 
     zip.finish()?;
     Ok(())
@@ -112,8 +164,15 @@ fn generate_model_xml(mesh: &Mesh) -> String {
 }
 
 pub fn read_3mf_from_file<P: AsRef<Path>>(path: P) -> Result<Mesh> {
+    let (mesh, _) = read_3mf_from_file_with_thumbnail(path)?;
+    Ok(mesh)
+}
+
+pub fn read_3mf_from_file_with_thumbnail<P: AsRef<Path>>(
+    path: P,
+) -> Result<(Mesh, Option<Vec<u8>>)> {
     let file = File::open(path)?;
-    read_3mf(file)
+    read_3mf_with_thumbnail(file)
 }
 
 pub fn read_3mf_from_bytes(bytes: &[u8]) -> Result<Mesh> {
@@ -121,22 +180,50 @@ pub fn read_3mf_from_bytes(bytes: &[u8]) -> Result<Mesh> {
     read_3mf(cursor)
 }
 
+pub fn read_3mf_from_bytes_with_thumbnail(bytes: &[u8]) -> Result<(Mesh, Option<Vec<u8>>)> {
+    let cursor = Cursor::new(bytes);
+    read_3mf_with_thumbnail(cursor)
+}
+
 pub fn read_3mf<R: Read + Seek>(reader: R) -> Result<Mesh> {
+    let (mesh, _) = read_3mf_with_thumbnail(reader)?;
+    Ok(mesh)
+}
+
+pub fn read_3mf_with_thumbnail<R: Read + Seek>(reader: R) -> Result<(Mesh, Option<Vec<u8>>)> {
     let mut archive = ZipArchive::new(reader)
         .map_err(|e| Error::ThreeMf(format!("Invalid or corrupted 3MF ZIP archive: {}", e)))?;
 
     let model_path = locate_model_path(&mut archive)?;
-    let mut model_file = archive.by_name(&model_path).map_err(|e| {
-        Error::ThreeMf(format!(
-            "Failed to open 3D model XML entry '{}': {}",
-            model_path, e
-        ))
-    })?;
-
     let mut model_xml = String::new();
-    model_file.read_to_string(&mut model_xml)?;
+    {
+        let mut model_file = archive.by_name(&model_path).map_err(|e| {
+            Error::ThreeMf(format!(
+                "Failed to open 3D model XML entry '{}': {}",
+                model_path, e
+            ))
+        })?;
+        model_file.read_to_string(&mut model_xml)?;
+    }
 
-    parse_model_xml(&model_xml)
+    let mesh = parse_model_xml(&model_xml)?;
+
+    let thumbnail = if let Some(thumb_path) = locate_thumbnail_path(&mut archive) {
+        if let Ok(mut thumb_file) = archive.by_name(&thumb_path) {
+            let mut thumb_bytes = Vec::new();
+            if thumb_file.read_to_end(&mut thumb_bytes).is_ok() {
+                Some(thumb_bytes)
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    Ok((mesh, thumbnail))
 }
 
 fn locate_model_path<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<String> {
@@ -209,6 +296,85 @@ fn extract_model_target_from_rels(xml: &str) -> Option<String> {
             }
             Ok(Event::Eof) => break,
             Err(_) => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    None
+}
+
+fn locate_thumbnail_path<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Option<String> {
+    let target_opt = if let Ok(mut rels_file) = archive.by_name("_rels/.rels") {
+        let mut rels_xml = String::new();
+        if rels_file.read_to_string(&mut rels_xml).is_ok() {
+            extract_thumbnail_target_from_rels(&rels_xml)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    if let Some(target) = target_opt {
+        let clean_target = target.trim_start_matches('/').to_string();
+        if archive.by_name(&clean_target).is_ok() {
+            return Some(clean_target);
+        }
+    }
+
+    if archive.by_name("Metadata/thumbnail.png").is_ok() {
+        return Some("Metadata/thumbnail.png".to_string());
+    }
+    if archive.by_name("Metadata/thumbnail.jpg").is_ok() {
+        return Some("Metadata/thumbnail.jpg".to_string());
+    }
+
+    for i in 0..archive.len() {
+        if let Ok(file) = archive.by_index(i) {
+            let name = file.name();
+            if name.starts_with("Metadata/")
+                && (name.ends_with(".png") || name.ends_with(".jpg") || name.ends_with(".jpeg"))
+            {
+                return Some(name.to_string());
+            }
+        }
+    }
+
+    None
+}
+
+fn extract_thumbnail_target_from_rels(xml: &str) -> Option<String> {
+    let mut reader = XmlReader::from_str(xml);
+    let mut buf = Vec::new();
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e))
+                if e.name().as_ref() == b"Relationship" =>
+            {
+                let mut is_thumb = false;
+                let mut target = None;
+
+                for attr in e.attributes().flatten() {
+                    match attr.key.as_ref() {
+                        b"Type" => {
+                            let val = String::from_utf8_lossy(&attr.value);
+                            if val.contains("thumbnail") {
+                                is_thumb = true;
+                            }
+                        }
+                        b"Target" => {
+                            target = Some(String::from_utf8_lossy(&attr.value).to_string());
+                        }
+                        _ => {}
+                    }
+                }
+
+                if is_thumb && target.is_some() {
+                    return target;
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
         buf.clear();
@@ -479,5 +645,32 @@ mod tests {
         assert_eq!(parsed_mesh.vertices[1], orig_mesh.vertices[1]);
         assert_eq!(parsed_mesh.vertices[2], orig_mesh.vertices[2]);
         assert_eq!(parsed_mesh.triangles[0], orig_mesh.triangles[0]);
+    }
+
+    #[test]
+    fn test_roundtrip_write_read_3mf_with_thumbnail() {
+        let mut orig_mesh = Mesh::new();
+        let v0 = orig_mesh.add_vertex(0.0, 0.0, 0.0);
+        let v1 = orig_mesh.add_vertex(1.0, 0.0, 0.0);
+        let v2 = orig_mesh.add_vertex(0.0, 1.0, 0.0);
+        orig_mesh.add_triangle(v0, v1, v2);
+
+        let fake_thumbnail = b"FAKE_PNG_THUMBNAIL_BYTES_12345";
+        let bytes = write_3mf_to_bytes_with_thumbnail(&orig_mesh, Some(fake_thumbnail))
+            .expect("Write 3MF with thumbnail");
+
+        let (parsed_mesh, parsed_thumb) =
+            read_3mf_from_bytes_with_thumbnail(&bytes).expect("Read 3MF with thumbnail");
+
+        assert_eq!(parsed_mesh.vertex_count(), 3);
+        assert_eq!(parsed_mesh.triangle_count(), 1);
+        assert_eq!(parsed_thumb.as_deref(), Some(fake_thumbnail.as_slice()));
+
+        // Also test write without thumbnail
+        let bytes_no_thumb = write_3mf_to_bytes_with_thumbnail(&orig_mesh, None)
+            .expect("Write 3MF without thumbnail");
+        let (_, no_thumb) =
+            read_3mf_from_bytes_with_thumbnail(&bytes_no_thumb).expect("Read 3MF without thumbnail");
+        assert!(no_thumb.is_none());
     }
 }

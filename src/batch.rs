@@ -356,6 +356,35 @@ pub trait OverwritePrompt {
             false
         }
     }
+
+    fn confirm_generate_thumbnail(&mut self, is_regeneration: bool) -> bool {
+        use std::io::{self, Write};
+        if is_regeneration {
+            print!("Source 3MF contains an existing thumbnail. Regenerate new isometric thumbnail? [y/N]: ");
+            let _ = io::stdout().flush();
+            let mut input = String::new();
+            if io::stdin().read_line(&mut input).is_ok() {
+                let trimmed = input.trim().to_lowercase();
+                trimmed == "y" || trimmed == "yes" || trimmed == "o" || trimmed == "oui"
+            } else {
+                false
+            }
+        } else {
+            print!("Generate 3MF preview thumbnail? [Y/n]: ");
+            let _ = io::stdout().flush();
+            let mut input = String::new();
+            if io::stdin().read_line(&mut input).is_ok() {
+                let trimmed = input.trim().to_lowercase();
+                trimmed.is_empty()
+                    || trimmed == "y"
+                    || trimmed == "yes"
+                    || trimmed == "o"
+                    || trimmed == "oui"
+            } else {
+                true
+            }
+        }
+    }
 }
 
 /// Standard interactive prompt reading from stdin.
@@ -391,6 +420,10 @@ impl OverwritePrompt for AlwaysPrompt {
     fn confirm_escalation(&mut self, _message: &str) -> bool {
         self.0
     }
+
+    fn confirm_generate_thumbnail(&mut self, _is_regeneration: bool) -> bool {
+        self.0
+    }
 }
 
 /// Determines whether a target file should be written, taking `--force` and prompts into account.
@@ -420,6 +453,9 @@ pub struct BatchProcessor {
     pub auto_heal: bool,
     pub non_interactive: bool,
     pub verbose: u8,
+    pub no_thumbnail: bool,
+    pub regenerate_thumbnail: bool,
+    pub preview: bool,
 }
 
 impl BatchProcessor {
@@ -435,6 +471,9 @@ impl BatchProcessor {
             auto_heal: false,
             non_interactive: false,
             verbose: 0,
+            no_thumbnail: false,
+            regenerate_thumbnail: false,
+            preview: false,
         }
     }
 
@@ -476,6 +515,18 @@ impl BatchProcessor {
 
     pub fn with_verbose(mut self, verbose: u8) -> Self {
         self.verbose = verbose;
+        self
+    }
+
+    pub fn with_thumbnail_options(
+        mut self,
+        no_thumbnail: bool,
+        regenerate_thumbnail: bool,
+        preview: bool,
+    ) -> Self {
+        self.no_thumbnail = no_thumbnail;
+        self.regenerate_thumbnail = regenerate_thumbnail;
+        self.preview = preview;
         self
     }
 
@@ -582,8 +633,12 @@ impl BatchProcessor {
                         continue;
                     }
 
-                    match crate::io::load_mesh(&entry.absolute_path) {
-                        Ok(mut mesh) => {
+                    match crate::io::load_mesh_with_thumbnail(&entry.absolute_path) {
+                        Ok((mut mesh, existing_thumbnail)) => {
+                            use std::io::IsTerminal;
+                            let can_prompt =
+                                !self.non_interactive && std::io::stdin().is_terminal();
+
                             let (rep, health) = if self.repair_level != crate::RepairLevel::None
                                 || self.simplify_options.is_some()
                             {
@@ -596,8 +651,6 @@ impl BatchProcessor {
                                 let mut rep = pipeline.apply(&mut mesh);
                                 let mut health = crate::MeshHealth::analyze(&mesh);
 
-                                use std::io::IsTerminal;
-                                let can_prompt = !self.non_interactive && std::io::stdin().is_terminal();
                                 let mut current_lvl = self.repair_level;
                                 let mut current_simp = self.simplify_options.clone();
 
@@ -746,7 +799,53 @@ impl BatchProcessor {
                                 }
                             }
 
-                            match crate::io::write_3mf_to_file(&target, &mesh) {
+                            let thumbnail_data = if self.no_thumbnail {
+                                None
+                            } else if let Some(existing) = existing_thumbnail {
+                                if self.regenerate_thumbnail {
+                                    crate::thumbnail::generate_thumbnail(
+                                        &mesh,
+                                        &crate::thumbnail::ThumbnailOptions::default(),
+                                    )
+                                    .ok()
+                                } else if self.non_interactive || self.auto_heal || !can_prompt {
+                                    Some(existing)
+                                } else if prompt.confirm_generate_thumbnail(true) {
+                                    crate::thumbnail::generate_thumbnail(
+                                        &mesh,
+                                        &crate::thumbnail::ThumbnailOptions::default(),
+                                    )
+                                    .ok()
+                                } else {
+                                    Some(existing)
+                                }
+                            } else if self.non_interactive || self.auto_heal || !can_prompt {
+                                crate::thumbnail::generate_thumbnail(
+                                    &mesh,
+                                    &crate::thumbnail::ThumbnailOptions::default(),
+                                )
+                                .ok()
+                            } else if prompt.confirm_generate_thumbnail(false) {
+                                crate::thumbnail::generate_thumbnail(
+                                    &mesh,
+                                    &crate::thumbnail::ThumbnailOptions::default(),
+                                )
+                                .ok()
+                            } else {
+                                None
+                            };
+
+                            if self.preview {
+                                if let Some(ref thumb) = thumbnail_data {
+                                    let _ = crate::thumbnail::preview_thumbnail(thumb);
+                                }
+                            }
+
+                            match crate::io::write_3mf_to_file_with_thumbnail(
+                                &target,
+                                &mesh,
+                                thumbnail_data.as_deref(),
+                            ) {
                                 Ok(()) => {
                                     let target_size =
                                         std::fs::metadata(&target).map(|m| m.len()).ok();
