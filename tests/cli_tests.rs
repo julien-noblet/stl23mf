@@ -295,3 +295,32 @@ fn test_cli_progress_batch_directory() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("Summary: 1 files scanned"));
 }
+
+#[test]
+fn test_cli_auto_heal_escalation_rollback() {
+    let dir = tempdir().expect("Failed to create tempdir");
+    let stl_path = dir.path().join("grid_rollback.stl");
+    let threemf_path = dir.path().join("grid_rollback.3mf");
+
+    // 18x18 open plane has 72 open boundary edges (> 64 capping limit)
+    create_synthetic_subdivided_plane_stl(&stl_path, 18);
+
+    let bin = env!("CARGO_BIN_EXE_stl23mf");
+    let output = Command::new(bin)
+        .arg(&stl_path)
+        .arg("-o")
+        .arg(&threemf_path)
+        .arg("--auto-heal")
+        .output()
+        .expect("Failed to execute stl23mf CLI");
+
+    assert!(output.status.success(), "CLI output: {:?}", output);
+    assert!(threemf_path.exists());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("Rolling back to"),
+        "Stdout should indicate rollback occurred: {}",
+        stdout
+    );
+}
+

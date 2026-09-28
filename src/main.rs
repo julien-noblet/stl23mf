@@ -1,5 +1,4 @@
 use std::io::{IsTerminal, Write};
-use std::path::PathBuf;
 use std::process;
 
 use clap::Parser;
@@ -184,6 +183,12 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     let mut current_level = level;
     let has_simplified = simplify_opts.is_some();
 
+    let mut best_mesh = mesh.clone();
+    let mut best_health = health.clone();
+    let mut best_level_name = current_level.to_string();
+    let mut best_level_rank = current_level.rank();
+    let mut best_report = report;
+
     while !health.is_watertight {
         if let Some(next_lvl) = current_level.next_level() {
             let should_escalate = if cli.auto_heal {
@@ -217,6 +222,28 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 }
                 current_level = next_lvl;
                 health = MeshHealth::analyze(&mesh);
+
+                let next_rank = next_lvl.rank();
+                if health.is_strictly_better(&best_health, next_rank, best_level_rank) {
+                    best_mesh = mesh.clone();
+                    best_health = health.clone();
+                    best_level_name = next_lvl.to_string();
+                    best_level_rank = next_rank;
+                    best_report = report;
+                } else {
+                    let msg = format!(
+                        "Repair level '{}' (penalty: {}) did not improve upon '{}' (penalty: {}). Rolling back to '{}'.",
+                        next_lvl,
+                        health.penalty_score(),
+                        best_level_name,
+                        best_health.penalty_score(),
+                        best_level_name
+                    );
+                    progress.println(msg);
+                    mesh = best_mesh.clone();
+                    health = best_health.clone();
+                    report = best_report;
+                }
                 continue;
             } else {
                 break;
@@ -257,6 +284,21 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     print_repair_report(&delta);
                 }
                 health = MeshHealth::analyze(&mesh);
+                let simp_rank = 6;
+                if health.is_strictly_better(&best_health, simp_rank, best_level_rank) {
+                    best_mesh = mesh;
+                    best_health = health;
+                    best_report = report;
+                } else {
+                    let msg = format!(
+                        "Simplification (penalty: {}) did not improve upon '{}' (penalty: {}). Rolling back to '{}'.",
+                        health.penalty_score(),
+                        best_level_name,
+                        best_health.penalty_score(),
+                        best_level_name
+                    );
+                    progress.println(msg);
+                }
                 break;
             } else {
                 break;
@@ -265,6 +307,10 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             break;
         }
     }
+
+    mesh = best_mesh;
+    health = best_health;
+    let _ = best_report;
 
     if !health.is_watertight && current_level != RepairLevel::Ultra {
         eprintln!(

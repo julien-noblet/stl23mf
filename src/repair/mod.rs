@@ -74,6 +74,18 @@ impl RepairLevel {
             RepairLevel::Ultra => None,
         }
     }
+
+    /// Returns the rank order of the repair level (lower rank is preferred on tie-breakers).
+    pub fn rank(&self) -> u8 {
+        match self {
+            RepairLevel::None => 0,
+            RepairLevel::Light => 1,
+            RepairLevel::Medium => 2,
+            RepairLevel::Max => 3,
+            RepairLevel::Extra => 4,
+            RepairLevel::Ultra => 5,
+        }
+    }
 }
 
 impl std::fmt::Display for RepairLevel {
@@ -369,13 +381,78 @@ impl RepairPipeline {
                 }
             }
             RepairLevel::Ultra => {
-                voxel_remesh(mesh, 256);
-                compact_vertices(mesh);
-                total_normals_flipped += unify_normals(mesh);
+                // Cascade: run max repair first
+                let (w, deg, dup, int, h, isl, s, n) =
+                    apply_medium_pass(mesh, self.weld_tolerance, self.min_island_faces);
+                total_welded += w;
+                total_degenerate += deg;
+                total_duplicate += dup;
+                total_internal += int;
+                total_holes += h;
+                total_islands += isl;
+                total_seams += s;
+                total_normals_flipped += n;
 
-                if let Some(ref opts) = self.simplify_options {
-                    let simp = simplify_mesh(mesh, opts);
-                    total_simplified += simp;
+                let max_health = MeshHealth::analyze(mesh);
+                if max_health.is_watertight {
+                    if let Some(ref opts) = self.simplify_options {
+                        let simp = simplify_mesh(mesh, opts);
+                        total_simplified += simp;
+                        if simp > 0 {
+                            let (w2, deg2, dup2, int2, h2, isl2, s2, n2) =
+                                apply_medium_pass(mesh, self.weld_tolerance, self.min_island_faces);
+                            total_welded += w2;
+                            total_degenerate += deg2;
+                            total_duplicate += dup2;
+                            total_internal += int2;
+                            total_holes += h2;
+                            total_islands += isl2;
+                            total_seams += s2;
+                            total_normals_flipped += n2;
+                        }
+                    }
+                } else {
+                    let max_mesh = mesh.clone();
+                    let mut voxel_mesh = mesh.clone();
+                    voxel_remesh(&mut voxel_mesh, 256);
+                    compact_vertices(&mut voxel_mesh);
+                    let n_vox = unify_normals(&mut voxel_mesh);
+
+                    let mut vox_simplified = 0;
+                    if let Some(ref opts) = self.simplify_options {
+                        let simp = simplify_mesh(&mut voxel_mesh, opts);
+                        vox_simplified = simp;
+                    }
+
+                    let voxel_health = MeshHealth::analyze(&voxel_mesh);
+                    if voxel_health.is_strictly_better(
+                        &max_health,
+                        RepairLevel::Ultra.rank(),
+                        RepairLevel::Max.rank(),
+                    ) {
+                        *mesh = voxel_mesh;
+                        total_normals_flipped += n_vox;
+                        total_simplified += vox_simplified;
+                    } else {
+                        // Rollback to max
+                        *mesh = max_mesh;
+                        if let Some(ref opts) = self.simplify_options {
+                            let simp = simplify_mesh(mesh, opts);
+                            total_simplified += simp;
+                            if simp > 0 {
+                                let (w2, deg2, dup2, int2, h2, isl2, s2, n2) =
+                                    apply_medium_pass(mesh, self.weld_tolerance, self.min_island_faces);
+                                total_welded += w2;
+                                total_degenerate += deg2;
+                                total_duplicate += dup2;
+                                total_internal += int2;
+                                total_holes += h2;
+                                total_islands += isl2;
+                                total_seams += s2;
+                                total_normals_flipped += n2;
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -551,23 +628,69 @@ impl RepairPipeline {
     pub fn escalate_to_ultra(&self, mesh: &mut crate::mesh::Mesh) -> RepairReport {
         let initial_vertices = mesh.vertex_count();
         let initial_triangles = mesh.triangle_count();
-        let _new_tris = voxel_remesh(mesh, 256);
-        compact_vertices(mesh);
-        let n = unify_normals(mesh);
-        RepairReport {
-            initial_vertices,
-            final_vertices: mesh.vertex_count(),
-            vertices_welded: 0,
-            initial_triangles,
-            final_triangles: mesh.triangle_count(),
-            degenerate_faces_removed: 0,
-            duplicate_faces_removed: 0,
-            internal_faces_removed: 0,
-            holes_capped: 0,
-            islands_removed: 0,
-            seams_split: 0,
-            normals_flipped: n,
-            triangles_simplified: 0,
+        let prior_health = MeshHealth::analyze(mesh);
+        if prior_health.is_watertight {
+            return RepairReport {
+                initial_vertices,
+                final_vertices: mesh.vertex_count(),
+                vertices_welded: 0,
+                initial_triangles,
+                final_triangles: mesh.triangle_count(),
+                degenerate_faces_removed: 0,
+                duplicate_faces_removed: 0,
+                internal_faces_removed: 0,
+                holes_capped: 0,
+                islands_removed: 0,
+                seams_split: 0,
+                normals_flipped: 0,
+                triangles_simplified: 0,
+            };
+        }
+
+        let mut voxel_mesh = mesh.clone();
+        let _new_tris = voxel_remesh(&mut voxel_mesh, 256);
+        compact_vertices(&mut voxel_mesh);
+        let n = unify_normals(&mut voxel_mesh);
+
+        let voxel_health = MeshHealth::analyze(&voxel_mesh);
+        if voxel_health.is_strictly_better(
+            &prior_health,
+            RepairLevel::Ultra.rank(),
+            RepairLevel::Extra.rank(),
+        ) {
+            *mesh = voxel_mesh;
+            RepairReport {
+                initial_vertices,
+                final_vertices: mesh.vertex_count(),
+                vertices_welded: 0,
+                initial_triangles,
+                final_triangles: mesh.triangle_count(),
+                degenerate_faces_removed: 0,
+                duplicate_faces_removed: 0,
+                internal_faces_removed: 0,
+                holes_capped: 0,
+                islands_removed: 0,
+                seams_split: 0,
+                normals_flipped: n,
+                triangles_simplified: 0,
+            }
+        } else {
+            // Keep prior mesh
+            RepairReport {
+                initial_vertices,
+                final_vertices: mesh.vertex_count(),
+                vertices_welded: 0,
+                initial_triangles,
+                final_triangles: mesh.triangle_count(),
+                degenerate_faces_removed: 0,
+                duplicate_faces_removed: 0,
+                internal_faces_removed: 0,
+                holes_capped: 0,
+                islands_removed: 0,
+                seams_split: 0,
+                normals_flipped: 0,
+                triangles_simplified: 0,
+            }
         }
     }
 
@@ -1002,4 +1125,81 @@ mod tests {
         assert_eq!(health.open_edges, 0);
         assert_eq!(health.non_manifold_edges, 0);
     }
+
+    #[test]
+    fn test_repair_level_rank() {
+        assert!(RepairLevel::None.rank() < RepairLevel::Light.rank());
+        assert!(RepairLevel::Light.rank() < RepairLevel::Medium.rank());
+        assert!(RepairLevel::Medium.rank() < RepairLevel::Max.rank());
+        assert!(RepairLevel::Max.rank() < RepairLevel::Extra.rank());
+        assert!(RepairLevel::Extra.rank() < RepairLevel::Ultra.rank());
+    }
+
+    #[test]
+    fn test_ultra_cascades_and_preserves_max_if_watertight() {
+        let mut mesh = Mesh::new();
+        // A cube missing 1 face (planar hole)
+        let v0 = mesh.add_vertex(0.0, 0.0, 0.0);
+        let v1 = mesh.add_vertex(10.0, 0.0, 0.0);
+        let v2 = mesh.add_vertex(10.0, 10.0, 0.0);
+        let v3 = mesh.add_vertex(0.0, 10.0, 0.0);
+        let v4 = mesh.add_vertex(0.0, 0.0, 10.0);
+        let v5 = mesh.add_vertex(10.0, 0.0, 10.0);
+        let v6 = mesh.add_vertex(10.0, 10.0, 10.0);
+        let v7 = mesh.add_vertex(0.0, 10.0, 10.0);
+
+        mesh.add_triangle(v0, v2, v1);
+        mesh.add_triangle(v0, v3, v2);
+        mesh.add_triangle(v0, v1, v5);
+        mesh.add_triangle(v0, v5, v4);
+        mesh.add_triangle(v3, v6, v2);
+        mesh.add_triangle(v3, v7, v6);
+        mesh.add_triangle(v0, v4, v7);
+        mesh.add_triangle(v0, v7, v3);
+        mesh.add_triangle(v1, v2, v6);
+        mesh.add_triangle(v1, v6, v5);
+        assert_eq!(mesh.triangle_count(), 10);
+
+        let pipeline = RepairPipeline::new(RepairLevel::Ultra);
+        let report = pipeline.apply(&mut mesh);
+        assert!(report.holes_capped > 0);
+        // Because max repair made it watertight, voxel remeshing (which creates thousands of faces) was bypassed!
+        assert_eq!(mesh.triangle_count(), 12);
+        let health = MeshHealth::analyze(&mesh);
+        assert!(health.is_watertight);
+    }
+
+    #[test]
+    fn test_escalate_to_ultra_skips_if_already_watertight() {
+        let mut mesh = Mesh::new();
+        // A complete watertight cube (12 triangles)
+        let v0 = mesh.add_vertex(0.0, 0.0, 0.0);
+        let v1 = mesh.add_vertex(10.0, 0.0, 0.0);
+        let v2 = mesh.add_vertex(10.0, 10.0, 0.0);
+        let v3 = mesh.add_vertex(0.0, 10.0, 0.0);
+        let v4 = mesh.add_vertex(0.0, 0.0, 10.0);
+        let v5 = mesh.add_vertex(10.0, 0.0, 10.0);
+        let v6 = mesh.add_vertex(10.0, 10.0, 10.0);
+        let v7 = mesh.add_vertex(0.0, 10.0, 10.0);
+
+        mesh.add_triangle(v0, v2, v1);
+        mesh.add_triangle(v0, v3, v2);
+        mesh.add_triangle(v0, v1, v5);
+        mesh.add_triangle(v0, v5, v4);
+        mesh.add_triangle(v3, v6, v2);
+        mesh.add_triangle(v3, v7, v6);
+        mesh.add_triangle(v0, v4, v7);
+        mesh.add_triangle(v0, v7, v3);
+        mesh.add_triangle(v1, v2, v6);
+        mesh.add_triangle(v1, v6, v5);
+        mesh.add_triangle(v4, v5, v6);
+        mesh.add_triangle(v4, v6, v7);
+        assert_eq!(mesh.triangle_count(), 12);
+
+        let pipeline = RepairPipeline::new(RepairLevel::Ultra);
+        let report = pipeline.escalate_to_ultra(&mut mesh);
+        assert_eq!(report.final_triangles, 12);
+        assert_eq!(mesh.triangle_count(), 12);
+    }
 }
+

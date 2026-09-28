@@ -97,6 +97,8 @@ The CLI SHALL accept an `--auto-heal` flag to automatically escalate through rep
 The CLI SHALL accept a `--non-interactive` flag to suppress all prompts and retain the user-specified repair level without escalating.
 In batch mode, interactive escalation SHALL be prompted for each non-manifold file encountered unless `--auto-heal` or `--non-interactive` is provided.
 
+During interactive escalation and `--auto-heal`, the CLI SHALL track the best candidate mesh across all attempted tiers according to topological health (watertight manifold prioritized, followed by lowest penalty score `(non_manifold_edges * 2) + open_edges`, with lower repair levels preferred on ties). If a subsequent repair tier produces a worse topological result than an earlier tier, the CLI SHALL rollback to the best candidate mesh and notify the user.
+
 #### Scenario: Interactive escalation accepted by user
 - **WHEN** the user runs `stl23mf model.stl` without flags and the model has open boundary edges after light repair in an interactive terminal
 - **THEN** the CLI prompts the user to escalate to `medium`, applies incremental medium repairs upon affirmative response, and re-checks manifold status
@@ -116,6 +118,10 @@ In batch mode, interactive escalation SHALL be prompted for each non-manifold fi
 #### Scenario: Non-interactive flag execution
 - **WHEN** the user executes `stl23mf model.stl --non-interactive` on a non-manifold mesh
 - **THEN** the CLI performs only the requested repair tier, prompts no questions, displays the final state, and writes the output file
+
+#### Scenario: Escalation rolls back when higher tier degrades mesh
+- **WHEN** repair escalation proceeds to `extra` or `simplify` and produces a higher defect score than `max`
+- **THEN** the CLI automatically rolls back to the `max` candidate mesh, informs the user of the rollback, and writes the `max` result
 
 ### Requirement: Execution Verbosity and Progress Tracing
 The CLI SHALL support cumulative `-v` flags (`-v`, `-vv`, `-vvv`) to control the verbosity of real-time progress logging and final diagnostic depth. Level 0 (no `-v`) outputs standard summary milestones. Level 1 (`-v`) outputs live progress for major repair stages and comprehensive final geometric diagnostics. Level 2 (`-vv`) outputs algorithmic metrics (hole sizes, component counts, pass timings in milliseconds). Level 3 (`-vvv`) outputs deep debug traces including edge indices and quadric collapse metrics.

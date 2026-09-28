@@ -189,11 +189,106 @@ impl MeshHealth {
         lines.push("==========================================".to_string());
         lines.join("\n")
     }
+
+    /// Returns the penalty score for evaluating topological defects.
+    /// Watertight manifold mesh with positive edges has score 0.
+    /// An empty mesh or degenerate mesh with 0 total edges has usize::MAX.
+    /// Otherwise, penalty = (non_manifold_edges * 2) + open_edges.
+    pub fn penalty_score(&self) -> usize {
+        if self.total_edges == 0 {
+            usize::MAX
+        } else if self.is_watertight {
+            0
+        } else {
+            (self.non_manifold_edges * 2) + self.open_edges
+        }
+    }
+
+    /// Evaluates if `self` is strictly better than `other`.
+    ///
+    /// - Watertight manifold is strictly better than non-watertight.
+    /// - For non-watertight, lower penalty score is strictly better.
+    /// - If penalty scores are equal, lower tier rank is strictly better (tie-breaker preferring less geometric mutation).
+    pub fn is_strictly_better(&self, other: &Self, self_tier: u8, other_tier: u8) -> bool {
+        if self.is_watertight && !other.is_watertight {
+            return true;
+        }
+        if !self.is_watertight && other.is_watertight {
+            return false;
+        }
+
+        let s_score = self.penalty_score();
+        let o_score = other.penalty_score();
+
+        if s_score < o_score {
+            true
+        } else if s_score > o_score {
+            false
+        } else {
+            self_tier < other_tier
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_penalty_score_and_comparison() {
+        let watertight = MeshHealth {
+            is_watertight: true,
+            open_edges: 0,
+            non_manifold_edges: 0,
+            manifold_edges: 18,
+            total_edges: 18,
+            component_count: 1,
+        };
+        assert_eq!(watertight.penalty_score(), 0);
+
+        let non_watertight_a = MeshHealth {
+            is_watertight: false,
+            open_edges: 4,
+            non_manifold_edges: 1,
+            manifold_edges: 10,
+            total_edges: 15,
+            component_count: 1,
+        };
+        // 1 * 2 + 4 = 6
+        assert_eq!(non_watertight_a.penalty_score(), 6);
+
+        let non_watertight_b = MeshHealth {
+            is_watertight: false,
+            open_edges: 2,
+            non_manifold_edges: 0,
+            manifold_edges: 10,
+            total_edges: 12,
+            component_count: 1,
+        };
+        // 0 * 2 + 2 = 2
+        assert_eq!(non_watertight_b.penalty_score(), 2);
+
+        // Watertight is strictly better than non-watertight even with higher tier rank
+        assert!(watertight.is_strictly_better(&non_watertight_b, 5, 1));
+        assert!(!non_watertight_b.is_strictly_better(&watertight, 1, 5));
+
+        // non_watertight_b has lower penalty score than non_watertight_a
+        assert!(non_watertight_b.is_strictly_better(&non_watertight_a, 2, 1));
+        assert!(!non_watertight_a.is_strictly_better(&non_watertight_b, 1, 2));
+
+        // Equal penalty score tie-breaker prefers lower tier rank
+        let non_watertight_c = MeshHealth {
+            is_watertight: false,
+            open_edges: 2,
+            non_manifold_edges: 0,
+            manifold_edges: 10,
+            total_edges: 12,
+            component_count: 1,
+        };
+        // rank 1 (e.g. Light) vs rank 2 (e.g. Medium)
+        assert!(non_watertight_b.is_strictly_better(&non_watertight_c, 1, 2));
+        assert!(!non_watertight_c.is_strictly_better(&non_watertight_b, 2, 1));
+    }
 
     #[test]
     fn test_empty_mesh_health() {

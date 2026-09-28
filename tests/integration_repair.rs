@@ -136,3 +136,56 @@ fn test_end_to_end_composite_repair_and_export() {
     assert_eq!(reloaded.vertex_count(), 8);
     assert_eq!(reloaded.triangle_count(), 12);
 }
+
+#[test]
+fn test_ultra_cascade_avoids_voxelization_when_max_repairs() {
+    let mut mesh = stl23mf::Mesh::new();
+    let v0 = mesh.add_vertex(0.0, 0.0, 0.0);
+    let v1 = mesh.add_vertex(10.0, 0.0, 0.0);
+    let v2 = mesh.add_vertex(10.0, 10.0, 0.0);
+    let v3 = mesh.add_vertex(0.0, 10.0, 0.0);
+    let v4 = mesh.add_vertex(0.0, 0.0, 10.0);
+    let v5 = mesh.add_vertex(10.0, 0.0, 10.0);
+    let v6 = mesh.add_vertex(10.0, 10.0, 10.0);
+    let v7 = mesh.add_vertex(0.0, 10.0, 10.0);
+
+    // 5 faces of a cube (missing top face)
+    mesh.add_triangle(v0, v2, v1);
+    mesh.add_triangle(v0, v3, v2);
+    mesh.add_triangle(v0, v1, v5);
+    mesh.add_triangle(v0, v5, v4);
+    mesh.add_triangle(v3, v6, v2);
+    mesh.add_triangle(v3, v7, v6);
+    mesh.add_triangle(v0, v4, v7);
+    mesh.add_triangle(v0, v7, v3);
+    mesh.add_triangle(v1, v2, v6);
+    mesh.add_triangle(v1, v6, v5);
+
+    let pipeline = RepairPipeline::new(RepairLevel::Ultra);
+    let report = pipeline.apply(&mut mesh);
+
+    // Ultra cascades to max first; since max caps the hole to create a watertight cube (12 triangles),
+    // it skips voxel remeshing and preserves the clean 12-triangle geometry.
+    assert_eq!(report.final_triangles, 12);
+    assert_eq!(report.final_vertices, 8);
+    let health = stl23mf::MeshHealth::analyze(&mesh);
+    assert!(health.is_watertight);
+}
+
+#[test]
+fn test_candidate_tracking_strictly_better_comparison() {
+    let mut good_mesh = stl23mf::Mesh::new();
+    let v0 = good_mesh.add_vertex(0.0, 0.0, 0.0);
+    let v1 = good_mesh.add_vertex(10.0, 0.0, 0.0);
+    let v2 = good_mesh.add_vertex(10.0, 10.0, 0.0);
+    good_mesh.add_triangle(v0, v1, v2);
+
+    let health1 = stl23mf::MeshHealth::analyze(&good_mesh);
+    let health2 = health1.clone();
+
+    // With identical health, lower tier rank should NOT be replaced by higher tier rank
+    assert!(!health2.is_strictly_better(&health1, RepairLevel::Extra.rank(), RepairLevel::Max.rank()));
+    // Lower tier rank IS strictly better than higher tier rank when scores tie
+    assert!(health1.is_strictly_better(&health2, RepairLevel::Max.rank(), RepairLevel::Extra.rank()));
+}
+
