@@ -456,6 +456,7 @@ pub struct BatchProcessor {
     pub no_thumbnail: bool,
     pub regenerate_thumbnail: bool,
     pub preview: bool,
+    pub progress: bool,
 }
 
 impl BatchProcessor {
@@ -474,6 +475,7 @@ impl BatchProcessor {
             no_thumbnail: false,
             regenerate_thumbnail: false,
             preview: false,
+            progress: false,
         }
     }
 
@@ -530,6 +532,11 @@ impl BatchProcessor {
         self
     }
 
+    pub fn with_progress(mut self, progress: bool) -> Self {
+        self.progress = progress;
+        self
+    }
+
     pub fn run<P: OverwritePrompt>(&self, prompt: &mut P) -> crate::Result<BatchSummary> {
         if !self.input_dir.exists() {
             return Err(crate::Error::Io(std::io::Error::new(
@@ -554,7 +561,10 @@ impl BatchProcessor {
         let scanned = scan_directory(&self.input_dir, self.output_dir.as_deref())?;
         let mut summary = BatchSummary::new();
 
+        let progress = crate::ProgressReporter::new_batch(self.progress, scanned.len() as u64);
+
         for entry in scanned {
+            progress.set_stage(0, 5, format!("Processing {}", entry.relative_path.display()));
             let file_type = detect_file_type(&entry.absolute_path);
             let source_size = std::fs::metadata(&entry.absolute_path)
                 .map(|m| m.len())
@@ -564,7 +574,9 @@ impl BatchProcessor {
             match file_type {
                 FileType::Other(_) => match target_path {
                     Some(target) => {
-                        if !should_write_target(&target, self.force, prompt) {
+                        let should_write =
+                            progress.suspend(|| should_write_target(&target, self.force, prompt));
+                        if !should_write {
                             summary.add(BatchItemReport {
                                 relative_path: entry.relative_path,
                                 file_type,
@@ -574,6 +586,7 @@ impl BatchProcessor {
                                 target_size: None,
                                 details: "Skipped overwrite".into(),
                             });
+                            progress.inc_batch_file();
                             continue;
                         }
 
@@ -601,6 +614,7 @@ impl BatchProcessor {
                                 });
                             }
                         }
+                        progress.inc_batch_file();
                     }
                     None => {
                         summary.add(BatchItemReport {
@@ -612,15 +626,21 @@ impl BatchProcessor {
                             target_size: None,
                             details: "Untouched (no output directory)".into(),
                         });
+                        progress.inc_batch_file();
                     }
                 },
                 FileType::Stl | FileType::ThreeMf => {
                     let target = match target_path {
                         Some(t) => t,
-                        None => continue,
+                        None => {
+                            progress.inc_batch_file();
+                            continue;
+                        }
                     };
 
-                    if !should_write_target(&target, self.force, prompt) {
+                    let should_write =
+                        progress.suspend(|| should_write_target(&target, self.force, prompt));
+                    if !should_write {
                         summary.add(BatchItemReport {
                             relative_path: entry.relative_path,
                             file_type,
@@ -630,15 +650,22 @@ impl BatchProcessor {
                             target_size: None,
                             details: "Skipped overwrite".into(),
                         });
+                        progress.inc_batch_file();
                         continue;
                     }
 
+                    progress.set_stage(1, 5, format!("Loading {}", entry.relative_path.display()));
                     match crate::io::load_mesh_with_thumbnail(&entry.absolute_path) {
                         Ok((mut mesh, existing_thumbnail)) => {
                             use std::io::IsTerminal;
                             let can_prompt =
                                 !self.non_interactive && std::io::stdin().is_terminal();
 
+                            progress.set_stage(
+                                2,
+                                5,
+                                format!("Repairing {}", entry.relative_path.display()),
+                            );
                             let (rep, health) = if self.repair_level != crate::RepairLevel::None
                                 || self.simplify_options.is_some()
                             {
@@ -654,6 +681,11 @@ impl BatchProcessor {
                                 let mut current_lvl = self.repair_level;
                                 let mut current_simp = self.simplify_options.clone();
 
+                                progress.set_stage(
+                                    3,
+                                    5,
+                                    format!("Topology {}", entry.relative_path.display()),
+                                );
                                 while !health.is_watertight {
                                     if let Some(next_lvl) = current_lvl.next_level() {
                                         let should_escalate = if self.auto_heal {
@@ -667,16 +699,16 @@ impl BatchProcessor {
                                                 health.defect_description(),
                                                 next_lvl
                                             );
-                                            prompt.confirm_escalation(&msg)
+                                            progress.suspend(|| prompt.confirm_escalation(&msg))
                                         };
 
                                         if should_escalate {
                                             if self.verbose >= 1 {
-                                                println!(
+                                                progress.println(format!(
                                                     "[{}] Escalating repair level to '{}'...",
                                                     entry.relative_path.display(),
                                                     next_lvl
-                                                );
+                                                ));
                                             }
                                             let delta = pipeline.escalate_to_level(&mut mesh, next_lvl);
                                             rep.merge(&delta);
@@ -698,15 +730,15 @@ impl BatchProcessor {
                                                 current_lvl,
                                                 health.defect_description()
                                             );
-                                            prompt.confirm_escalation(&msg)
+                                            progress.suspend(|| prompt.confirm_escalation(&msg))
                                         };
 
                                         if should_simplify {
                                             if self.verbose >= 1 {
-                                                println!(
+                                                progress.println(format!(
                                                     "[{}] Applying QEM simplification (--simplify extra-high)...",
                                                     entry.relative_path.display()
-                                                );
+                                                ));
                                             }
                                             let default_opts = crate::SimplifyOptions {
                                                 preset: Some(crate::SimplifyPreset::ExtraHigh),
@@ -774,14 +806,14 @@ impl BatchProcessor {
                             };
 
                             if self.verbose >= 1 {
-                                println!(
+                                progress.println(format!(
                                     "[{}] {}",
                                     entry.relative_path.display(),
                                     health.summary_line()
-                                );
+                                ));
                             }
                             if self.verbose >= 2 {
-                                println!("{}", health.detailed_block(&mesh));
+                                progress.println(health.detailed_block(&mesh));
                             }
 
                             if let Some(parent) = target.parent() {
@@ -795,10 +827,16 @@ impl BatchProcessor {
                                         target_size: None,
                                         details: format!("Directory creation error: {}", e),
                                     });
+                                    progress.inc_batch_file();
                                     continue;
                                 }
                             }
 
+                            progress.set_stage(
+                                4,
+                                5,
+                                format!("Thumbnail {}", entry.relative_path.display()),
+                            );
                             let thumbnail_data = if self.no_thumbnail {
                                 None
                             } else if let Some(existing) = existing_thumbnail {
@@ -810,7 +848,7 @@ impl BatchProcessor {
                                     .ok()
                                 } else if self.non_interactive || self.auto_heal || !can_prompt {
                                     Some(existing)
-                                } else if prompt.confirm_generate_thumbnail(true) {
+                                } else if progress.suspend(|| prompt.confirm_generate_thumbnail(true)) {
                                     crate::thumbnail::generate_thumbnail(
                                         &mesh,
                                         &crate::thumbnail::ThumbnailOptions::default(),
@@ -825,7 +863,7 @@ impl BatchProcessor {
                                     &crate::thumbnail::ThumbnailOptions::default(),
                                 )
                                 .ok()
-                            } else if prompt.confirm_generate_thumbnail(false) {
+                            } else if progress.suspend(|| prompt.confirm_generate_thumbnail(false)) {
                                 crate::thumbnail::generate_thumbnail(
                                     &mesh,
                                     &crate::thumbnail::ThumbnailOptions::default(),
@@ -841,6 +879,11 @@ impl BatchProcessor {
                                 }
                             }
 
+                            progress.set_stage(
+                                5,
+                                5,
+                                format!("Writing {}", entry.relative_path.display()),
+                            );
                             match crate::io::write_3mf_to_file_with_thumbnail(
                                 &target,
                                 &mesh,
@@ -876,6 +919,7 @@ impl BatchProcessor {
                                     });
                                 }
                             }
+                            progress.inc_batch_file();
                         }
                         Err(e) => {
                             summary.add(BatchItemReport {
@@ -887,12 +931,14 @@ impl BatchProcessor {
                                 target_size: None,
                                 details: format!("Read error: {}", e),
                             });
+                            progress.inc_batch_file();
                         }
                     }
                 }
             }
         }
 
+        progress.finish_batch();
         Ok(summary)
     }
 }
@@ -1345,5 +1391,32 @@ mod tests {
         let item = &summary.items[0];
         // The mesh should remain non-manifold and NOT be replaced by an Ultra volumetric manifold
         assert!(item.details.contains("[Non-manifold]"));
+    }
+
+    #[test]
+    fn test_batch_processor_with_progress() {
+        use crate::io::write_3mf_to_file;
+        use crate::Mesh;
+        use tempfile::tempdir;
+
+        let in_dir = tempdir().unwrap();
+        let out_dir = tempdir().unwrap();
+
+        let mf_path = in_dir.path().join("model.3mf");
+        let mut mesh = Mesh::new();
+        let v0 = mesh.add_vertex(0.0, 0.0, 0.0);
+        let v1 = mesh.add_vertex(1.0, 0.0, 0.0);
+        let v2 = mesh.add_vertex(0.0, 1.0, 0.0);
+        mesh.add_triangle(v0, v1, v2);
+        write_3mf_to_file(&mf_path, &mesh).unwrap();
+
+        let mut prompt = AlwaysPrompt(false);
+        let processor = BatchProcessor::new(in_dir.path().to_path_buf())
+            .with_output_dir(Some(out_dir.path().to_path_buf()))
+            .with_progress(true);
+
+        let summary = processor.run(&mut prompt).unwrap();
+        assert_eq!(summary.total_files(), 1);
+        assert_eq!(summary.total_success(), 1);
     }
 }

@@ -1,9 +1,14 @@
 pub mod batch;
+pub mod cli;
 pub mod error;
 pub mod io;
 pub mod mesh;
+pub mod progress;
 pub mod repair;
 pub mod thumbnail;
+
+pub use cli::Cli;
+pub use progress::ProgressReporter;
 
 pub use batch::{
     BatchAction, BatchItemReport, BatchProcessor, BatchStatus, BatchSummary, FileType,

@@ -6,76 +6,10 @@ use clap::Parser;
 use stl23mf::batch::{BatchProcessor, StdinPrompt};
 use stl23mf::io::{load_mesh_with_thumbnail, write_3mf_to_file_with_thumbnail};
 use stl23mf::thumbnail::{generate_thumbnail, preview_thumbnail, ThumbnailOptions};
-use stl23mf::{MeshHealth, RepairLevel, RepairPipeline, RepairReport, SimplifyOptions, SimplifyPreset};
-
-#[derive(Parser, Debug, Clone)]
-#[command(
-    name = "stl23mf",
-    about = "Convert STL files to 3MF format and repair 3D meshes",
-    version
-)]
-pub struct Cli {
-    /// Input STL or 3MF file or directory path
-    #[arg(value_name = "INPUT")]
-    pub input: PathBuf,
-
-    /// Output 3MF file or directory path (defaults to input path with .3mf extension)
-    #[arg(short, long, value_name = "OUTPUT")]
-    pub output: Option<PathBuf>,
-
-    /// Overwrite existing output files without prompting
-    #[arg(short, long)]
-    pub force: bool,
-
-    /// Repair level to apply: none, light, medium, max, extra, ultra (ultra is volumetric and manual-only)
-    #[arg(short, long, default_value = "light", value_name = "LEVEL")]
-    pub repair: String,
-
-    /// Distance tolerance (epsilon) for vertex welding
-    #[arg(long, default_value_t = 1e-4, value_name = "EPSILON")]
-    pub weld_tolerance: f32,
-
-    /// Maximum face count threshold for orphan island removal
-    #[arg(long, default_value_t = 4, value_name = "COUNT")]
-    pub min_island_faces: usize,
-
-    /// Simplify mesh using Quadric Error Metrics with detail preset (extra-high, high, medium, low, extra-low)
-    #[arg(
-        long,
-        value_name = "PRESET",
-        num_args = 0..=1,
-        default_missing_value = "extra-high"
-    )]
-    pub simplify: Option<String>,
-
-    /// Target decimation percentage (0 to 100%)
-    #[arg(long, value_name = "PERCENT")]
-    pub decimate: Option<f32>,
-
-    /// Automatically escalate repair levels without prompting if mesh is not manifold (escalates up to extra and simplify)
-    #[arg(long, conflicts_with = "non_interactive")]
-    pub auto_heal: bool,
-
-    /// Disable interactive prompts and keep the requested repair level without escalation
-    #[arg(long, conflicts_with = "auto_heal")]
-    pub non_interactive: bool,
-
-    /// Preview generated or existing 3MF thumbnail (in terminal or default image viewer)
-    #[arg(long)]
-    pub preview: bool,
-
-    /// Force regeneration of 3MF thumbnail even if source 3MF already contains one
-    #[arg(long, conflicts_with = "no_thumbnail")]
-    pub regenerate_thumbnail: bool,
-
-    /// Disable generation and inclusion of thumbnail in exported 3MF
-    #[arg(long, conflicts_with = "regenerate_thumbnail")]
-    pub no_thumbnail: bool,
-
-    /// Increase output verbosity (-v: stage progress & diagnostics, -vv: algorithmic metrics, -vvv: deep debug traces)
-    #[arg(short, long, action = clap::ArgAction::Count)]
-    pub verbose: u8,
-}
+use stl23mf::{
+    Cli, MeshHealth, ProgressReporter, RepairLevel, RepairPipeline, RepairReport, SimplifyOptions,
+    SimplifyPreset,
+};
 
 fn print_repair_report(report: &RepairReport) {
     let mut details = Vec::new();
@@ -162,6 +96,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             .with_auto_heal(cli.auto_heal)
             .with_non_interactive(cli.non_interactive)
             .with_thumbnail_options(cli.no_thumbnail, cli.regenerate_thumbnail, cli.preview)
+            .with_progress(cli.progress)
             .with_verbose(cli.verbose);
 
         let mut prompt = StdinPrompt;
@@ -186,26 +121,33 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         p
     });
 
+    let progress = ProgressReporter::new_single(cli.progress);
+
     if cli.verbose >= 1 {
-        println!("Loading mesh from: {}", cli.input.display());
+        progress.println(format!("Loading mesh from: {}", cli.input.display()));
     }
 
+    progress.set_stage(1, 5, "Loading mesh...");
     let (mut mesh, existing_thumbnail) = load_mesh_with_thumbnail(&cli.input)?;
 
-    println!(
-        "Loaded mesh: {} vertices, {} triangles",
-        mesh.vertex_count(),
-        mesh.triangle_count()
-    );
+    if progress.is_silent() {
+        println!(
+            "Loaded mesh: {} vertices, {} triangles",
+            mesh.vertex_count(),
+            mesh.triangle_count()
+        );
+    }
 
     if cli.verbose >= 2 {
         if let Some((min, max)) = mesh.bounding_box() {
-            println!(
+            progress.println(format!(
                 "Initial bounding box: [{:.2}, {:.2}, {:.2}] to [{:.2}, {:.2}, {:.2}]",
                 min[0], min[1], min[2], max[0], max[1], max[2]
-            );
+            ));
         }
     }
+
+    progress.set_stage(2, 5, "Repairing mesh...");
 
     let mut pipeline = RepairPipeline::new(level)
         .with_weld_tolerance(cli.weld_tolerance)
@@ -216,13 +158,15 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
 
     let mut report = if level != RepairLevel::None || simplify_opts.is_some() {
         if cli.verbose >= 1 {
-            println!(
+            progress.println(format!(
                 "Applying initial mesh repair (level: {}, weld tolerance: {})...",
                 level, cli.weld_tolerance
-            );
+            ));
         }
         let rep = pipeline.apply(&mut mesh);
-        print_repair_report(&rep);
+        if progress.is_silent() {
+            print_repair_report(&rep);
+        }
         rep
     } else {
         RepairReport {
@@ -234,6 +178,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
+    progress.set_stage(3, 5, "Verifying topology...");
     let mut health = MeshHealth::analyze(&mesh);
     let can_prompt = !cli.non_interactive && std::io::stdin().is_terminal();
     let mut current_level = level;
@@ -246,26 +191,30 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             } else if cli.non_interactive || !can_prompt {
                 false
             } else {
-                print!(
-                    "Mesh is not manifold ({}). Escalate repair level to '{}'? [y/N]: ",
-                    health.defect_description(),
-                    next_lvl
-                );
-                let _ = std::io::stdout().flush();
-                let mut line = String::new();
-                if std::io::stdin().read_line(&mut line).is_ok() {
-                    let trimmed = line.trim().to_lowercase();
-                    trimmed == "y" || trimmed == "yes" || trimmed == "o" || trimmed == "oui"
-                } else {
-                    false
-                }
+                progress.suspend(|| {
+                    print!(
+                        "Mesh is not manifold ({}). Escalate repair level to '{}'? [y/N]: ",
+                        health.defect_description(),
+                        next_lvl
+                    );
+                    let _ = std::io::stdout().flush();
+                    let mut line = String::new();
+                    if std::io::stdin().read_line(&mut line).is_ok() {
+                        let trimmed = line.trim().to_lowercase();
+                        trimmed == "y" || trimmed == "yes" || trimmed == "o" || trimmed == "oui"
+                    } else {
+                        false
+                    }
+                })
             };
 
             if should_escalate {
-                println!("Escalating repair level to '{}'...", next_lvl);
+                progress.println(format!("Escalating repair level to '{}'...", next_lvl));
                 let delta = pipeline.escalate_to_level(&mut mesh, next_lvl);
                 report.merge(&delta);
-                print_repair_report(&delta);
+                if progress.is_silent() {
+                    print_repair_report(&delta);
+                }
                 current_level = next_lvl;
                 health = MeshHealth::analyze(&mesh);
                 continue;
@@ -278,23 +227,25 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             } else if cli.non_interactive || !can_prompt {
                 false
             } else {
-                print!(
-                    "Repair level '{}' reached but mesh is still non-manifold ({}). Attempt QEM mesh simplification (--simplify extra-high)? [y/N]: ",
-                    current_level,
-                    health.defect_description()
-                );
-                let _ = std::io::stdout().flush();
-                let mut line = String::new();
-                if std::io::stdin().read_line(&mut line).is_ok() {
-                    let trimmed = line.trim().to_lowercase();
-                    trimmed == "y" || trimmed == "yes" || trimmed == "o" || trimmed == "oui"
-                } else {
-                    false
-                }
+                progress.suspend(|| {
+                    print!(
+                        "Repair level '{}' reached but mesh is still non-manifold ({}). Attempt QEM mesh simplification (--simplify extra-high)? [y/N]: ",
+                        current_level,
+                        health.defect_description()
+                    );
+                    let _ = std::io::stdout().flush();
+                    let mut line = String::new();
+                    if std::io::stdin().read_line(&mut line).is_ok() {
+                        let trimmed = line.trim().to_lowercase();
+                        trimmed == "y" || trimmed == "yes" || trimmed == "o" || trimmed == "oui"
+                    } else {
+                        false
+                    }
+                })
             };
 
             if should_simplify {
-                println!("Applying QEM mesh simplification (--simplify extra-high)...");
+                progress.println("Applying QEM mesh simplification (--simplify extra-high)...");
                 let default_simp_opts = SimplifyOptions {
                     preset: Some(SimplifyPreset::ExtraHigh),
                     max_error: None,
@@ -302,7 +253,9 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 };
                 let delta = pipeline.escalate_to_simplify(&mut mesh, &default_simp_opts);
                 report.merge(&delta);
-                print_repair_report(&delta);
+                if progress.is_silent() {
+                    print_repair_report(&delta);
+                }
                 health = MeshHealth::analyze(&mesh);
                 break;
             } else {
@@ -321,8 +274,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
 
     // In all cases, display the state at the end
     if cli.verbose >= 1 {
-        println!("{}", health.detailed_block(&mesh));
-    } else {
+        progress.println(health.detailed_block(&mesh));
+    } else if progress.is_silent() {
         println!("{}", health.summary_line());
     }
 
@@ -331,44 +284,53 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         None
     } else if let Some(existing) = existing_thumbnail {
         if cli.regenerate_thumbnail {
+            progress.set_stage(4, 5, "Regenerating thumbnail...");
             Some(generate_thumbnail(&mesh, &ThumbnailOptions::default())?)
         } else if cli.non_interactive || cli.auto_heal || !can_prompt {
             Some(existing)
         } else {
-            print!("Source 3MF contains an existing thumbnail. Regenerate new isometric thumbnail? [y/N]: ");
-            std::io::stdout().flush()?;
-            let mut input = String::new();
-            if std::io::stdin().read_line(&mut input).is_ok() {
-                let trimmed = input.trim().to_lowercase();
-                if trimmed == "y" || trimmed == "yes" || trimmed == "o" || trimmed == "oui" {
-                    Some(generate_thumbnail(&mesh, &ThumbnailOptions::default())?)
+            let should_regen = progress.suspend(|| -> std::io::Result<bool> {
+                print!("Source 3MF contains an existing thumbnail. Regenerate new isometric thumbnail? [y/N]: ");
+                std::io::stdout().flush()?;
+                let mut input = String::new();
+                if std::io::stdin().read_line(&mut input).is_ok() {
+                    let trimmed = input.trim().to_lowercase();
+                    Ok(trimmed == "y" || trimmed == "yes" || trimmed == "o" || trimmed == "oui")
                 } else {
-                    Some(existing)
+                    Ok(false)
                 }
+            })?;
+            if should_regen {
+                progress.set_stage(4, 5, "Regenerating thumbnail...");
+                Some(generate_thumbnail(&mesh, &ThumbnailOptions::default())?)
             } else {
                 Some(existing)
             }
         }
     } else if cli.non_interactive || cli.auto_heal || !can_prompt {
+        progress.set_stage(4, 5, "Generating thumbnail...");
         Some(generate_thumbnail(&mesh, &ThumbnailOptions::default())?)
     } else {
-        print!("Generate 3MF preview thumbnail? [Y/n]: ");
-        std::io::stdout().flush()?;
-        let mut input = String::new();
-        if std::io::stdin().read_line(&mut input).is_ok() {
-            let trimmed = input.trim().to_lowercase();
-            if trimmed.is_empty()
-                || trimmed == "y"
-                || trimmed == "yes"
-                || trimmed == "o"
-                || trimmed == "oui"
-            {
-                Some(generate_thumbnail(&mesh, &ThumbnailOptions::default())?)
+        let should_gen = progress.suspend(|| -> std::io::Result<bool> {
+            print!("Generate 3MF preview thumbnail? [Y/n]: ");
+            std::io::stdout().flush()?;
+            let mut input = String::new();
+            if std::io::stdin().read_line(&mut input).is_ok() {
+                let trimmed = input.trim().to_lowercase();
+                Ok(trimmed.is_empty()
+                    || trimmed == "y"
+                    || trimmed == "yes"
+                    || trimmed == "o"
+                    || trimmed == "oui")
             } else {
-                None
+                Ok(true)
             }
-        } else {
+        })?;
+        if should_gen {
+            progress.set_stage(4, 5, "Generating thumbnail...");
             Some(generate_thumbnail(&mesh, &ThumbnailOptions::default())?)
+        } else {
+            None
         }
     };
 
@@ -381,9 +343,13 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    println!("Writing 3MF to: {}", output_path.display());
+    progress.set_stage(5, 5, "Writing 3MF package...");
     write_3mf_to_file_with_thumbnail(&output_path, &mesh, thumbnail_data.as_deref())?;
+    progress.finish_single();
 
+    if progress.is_silent() {
+        println!("Writing 3MF to: {}", output_path.display());
+    }
     println!("Operation completed successfully.");
     Ok(())
 }

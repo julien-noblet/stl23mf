@@ -219,3 +219,79 @@ fn test_cli_verbosity_levels() {
     assert!(stdout.contains("Initial bounding box:"));
     assert!(stdout.contains("=== Final Mesh Topological Diagnostic ==="));
 }
+
+#[test]
+fn test_cli_progress_flag() {
+    let dir = tempdir().expect("Failed to create tempdir");
+    let stl_path = dir.path().join("grid_prog.stl");
+    let threemf_path = dir.path().join("grid_prog.3mf");
+
+    create_synthetic_subdivided_plane_stl(&stl_path, 4);
+
+    let bin = env!("CARGO_BIN_EXE_stl23mf");
+    let output = Command::new(bin)
+        .arg(&stl_path)
+        .arg("-o")
+        .arg(&threemf_path)
+        .arg("--progress")
+        .arg("--non-interactive")
+        .output()
+        .expect("Failed to execute stl23mf CLI");
+
+    assert!(output.status.success(), "CLI output: {:?}", output);
+    assert!(threemf_path.exists());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Operation completed successfully."));
+    // Since stdout was a pipe (non-terminal), progress bar escape sequences should not be emitted
+    assert!(!stdout.contains("\x1B[?25l"));
+}
+
+#[test]
+fn test_cli_progression_alias_flag() {
+    let dir = tempdir().expect("Failed to create tempdir");
+    let stl_path = dir.path().join("grid_prog_alias.stl");
+    let threemf_path = dir.path().join("grid_prog_alias.3mf");
+
+    create_synthetic_subdivided_plane_stl(&stl_path, 4);
+
+    let bin = env!("CARGO_BIN_EXE_stl23mf");
+    let output = Command::new(bin)
+        .arg(&stl_path)
+        .arg("-o")
+        .arg(&threemf_path)
+        .arg("--progression")
+        .arg("--non-interactive")
+        .output()
+        .expect("Failed to execute stl23mf CLI");
+
+    assert!(output.status.success(), "CLI output: {:?}", output);
+    assert!(threemf_path.exists());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Operation completed successfully."));
+}
+
+#[test]
+fn test_cli_progress_batch_directory() {
+    let dir = tempdir().expect("Failed to create tempdir");
+    let in_dir = dir.path().join("inputs");
+    let out_dir = dir.path().join("outputs");
+    std::fs::create_dir_all(&in_dir).unwrap();
+
+    let stl_path = in_dir.join("model.stl");
+    create_synthetic_subdivided_plane_stl(&stl_path, 2);
+
+    let bin = env!("CARGO_BIN_EXE_stl23mf");
+    let output = Command::new(bin)
+        .arg(&in_dir)
+        .arg("-o")
+        .arg(&out_dir)
+        .arg("--progress")
+        .arg("--non-interactive")
+        .output()
+        .expect("Failed to execute stl23mf CLI");
+
+    assert!(output.status.success(), "CLI output: {:?}", output);
+    assert!(out_dir.join("model.3mf").exists());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Summary: 1 files scanned"));
+}
