@@ -640,8 +640,9 @@ impl BatchProcessor {
                                             false
                                         } else {
                                             let msg = format!(
-                                                "File '{}': repair level 'ultra' reached but mesh is still non-manifold ({}). Attempt QEM simplification (--simplify extra-high)?",
+                                                "File '{}': repair level '{}' reached but mesh is still non-manifold ({}). Attempt QEM simplification (--simplify extra-high)?",
                                                 entry.relative_path.display(),
+                                                current_lvl,
                                                 health.defect_description()
                                             );
                                             prompt.confirm_escalation(&msg)
@@ -1192,5 +1193,58 @@ mod tests {
 
         let item = &summary.items[0];
         assert!(item.details.contains("[Manifold]"));
+    }
+
+    #[test]
+    fn test_batch_processor_auto_heal_does_not_escalate_to_ultra() {
+        use crate::io::write_3mf_to_file;
+        use crate::Mesh;
+        use tempfile::tempdir;
+
+        let in_dir = tempdir().unwrap();
+        let out_dir = tempdir().unwrap();
+
+        // Create a solid cube plus an attached open fin (cannot be closed by topological capping)
+        let mf_path = in_dir.path().join("cube_with_fin.3mf");
+        let mut mesh = Mesh::new();
+        let v000 = mesh.add_vertex(0.0, 0.0, 0.0);
+        let v100 = mesh.add_vertex(10.0, 0.0, 0.0);
+        let v110 = mesh.add_vertex(10.0, 10.0, 0.0);
+        let v010 = mesh.add_vertex(0.0, 10.0, 0.0);
+        let v001 = mesh.add_vertex(0.0, 0.0, 10.0);
+        let v101 = mesh.add_vertex(10.0, 0.0, 10.0);
+        let v111 = mesh.add_vertex(10.0, 10.0, 10.0);
+        let v011 = mesh.add_vertex(0.0, 10.0, 10.0);
+
+        mesh.add_triangle(v000, v100, v110);
+        mesh.add_triangle(v000, v110, v010);
+        mesh.add_triangle(v001, v111, v101);
+        mesh.add_triangle(v001, v011, v111);
+        mesh.add_triangle(v000, v101, v100);
+        mesh.add_triangle(v000, v001, v101);
+        mesh.add_triangle(v010, v110, v111);
+        mesh.add_triangle(v010, v111, v011);
+        mesh.add_triangle(v000, v010, v011);
+        mesh.add_triangle(v000, v011, v001);
+        mesh.add_triangle(v100, v101, v111);
+        mesh.add_triangle(v100, v111, v110);
+
+        // Attached fin along edge (v100, v110)
+        let fin_tip = mesh.add_vertex(20.0, 5.0, 0.0);
+        mesh.add_triangle(v100, fin_tip, v110);
+
+        write_3mf_to_file(&mf_path, &mesh).unwrap();
+
+        let mut prompt = AlwaysPrompt(false);
+        let processor = BatchProcessor::new(in_dir.path().to_path_buf())
+            .with_output_dir(Some(out_dir.path().to_path_buf()))
+            .with_repair(crate::RepairLevel::Light, 1e-4)
+            .with_auto_heal(true);
+
+        let summary = processor.run(&mut prompt).unwrap();
+        assert_eq!(summary.total_files(), 1);
+        let item = &summary.items[0];
+        // The mesh should remain non-manifold and NOT be replaced by an Ultra volumetric manifold
+        assert!(item.details.contains("[Non-manifold]"));
     }
 }

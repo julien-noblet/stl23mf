@@ -91,8 +91,9 @@ When the input argument is a directory, the CLI SHALL enter batch processing mod
 - **THEN** the application records the failure in the summary table, proceeds to process the remaining files, and prints the summary with the failure details
 
 ### Requirement: Interactive Manifold Repair Escalation and Automation Flags
-The CLI SHALL assess whether the mesh is a watertight 2-manifold after the initial repair pass. If the mesh is not manifold, the CLI SHALL propose to escalate the repair level progressively (`none` -> `light` -> `medium` -> `max` -> `extra` -> `ultra`) in interactive mode. When the `ultra` level is reached or declined, the CLI SHALL propose to apply mesh simplification (`--simplify` with default `extra-high` preset) if simplification was not already performed.
-The CLI SHALL accept an `--auto-heal` flag to automatically escalate through repair tiers without prompting until the mesh is manifold or all tiers are exhausted.
+The CLI SHALL assess whether the mesh is a watertight 2-manifold after the initial repair pass. If the mesh is not manifold, the CLI SHALL propose to escalate the repair level progressively (`none` -> `light` -> `medium` -> `max` -> `extra`) in interactive mode. When the `extra` level is reached and the mesh remains non-manifold, the CLI SHALL propose to apply mesh simplification (`--simplify` with default `extra-high` preset).
+Because the `ultra` volumetric reconstruction pipeline is inherently destructive to original topology and surface facets, the CLI SHALL NEVER automatically escalate to `ultra` and SHALL NEVER propose `ultra` during interactive prompts.
+The CLI SHALL accept an `--auto-heal` flag to automatically escalate through repair tiers (`light` -> `medium` -> `max` -> `extra` -> `simplify`) without prompting until the mesh is manifold or those tiers are exhausted. `--auto-heal` SHALL NOT escalate to `ultra`.
 The CLI SHALL accept a `--non-interactive` flag to suppress all prompts and retain the user-specified repair level without escalating.
 In batch mode, interactive escalation SHALL be prompted for each non-manifold file encountered unless `--auto-heal` or `--non-interactive` is provided.
 
@@ -100,25 +101,17 @@ In batch mode, interactive escalation SHALL be prompted for each non-manifold fi
 - **WHEN** the user runs `stl23mf model.stl` without flags and the model has open boundary edges after light repair in an interactive terminal
 - **THEN** the CLI prompts the user to escalate to `medium`, applies incremental medium repairs upon affirmative response, and re-checks manifold status
 
-#### Scenario: Interactive escalation to max and simplify
-- **WHEN** a mesh remains non-manifold after max repair in interactive mode
-- **THEN** the CLI prompts the user to attempt mesh simplification (`--simplify`), and applies simplification with post-realignment upon confirmation
-
-#### Scenario: Interactive escalation through extra and ultra tiers
-- **WHEN** a mesh remains non-manifold after max repair in interactive mode
-- **THEN** the CLI prompts to escalate to `extra` and subsequently to `ultra` upon confirmation
+#### Scenario: Interactive escalation to extra and simplify
+- **WHEN** a mesh remains non-manifold after extra repair in interactive mode
+- **THEN** the CLI prompts the user to attempt mesh simplification (`--simplify`), and does not prompt to escalate to `ultra`
 
 #### Scenario: Interactive escalation declined by user
 - **WHEN** the user declines a repair escalation prompt
 - **THEN** the CLI stops escalating, retains the current mesh, displays the final status, and writes the output file
 
-#### Scenario: Auto-heal flag execution
-- **WHEN** the user executes `stl23mf model.stl --auto-heal` on a non-manifold mesh
-- **THEN** the CLI automatically escalates through repair levels without interactive prompting until the mesh is manifold or max repair plus simplification has been applied
-
-#### Scenario: Auto-heal flag execution through all tiers
-- **WHEN** the user executes `stl23mf model.stl --auto-heal` on a non-manifold mesh requiring higher tier escalation
-- **THEN** the CLI automatically escalates through repair levels (`light` -> `medium` -> `max` -> `extra` -> `ultra`) without interactive prompting until the mesh is manifold or all tiers are exhausted
+#### Scenario: Auto-heal flag execution without ultra escalation
+- **WHEN** the user executes `stl23mf model.stl --auto-heal` on a severely broken non-manifold mesh
+- **THEN** the CLI automatically escalates through repair levels (`light` -> `medium` -> `max` -> `extra` -> `simplify`) and halts when non-manifold without executing `ultra`
 
 #### Scenario: Non-interactive flag execution
 - **WHEN** the user executes `stl23mf model.stl --non-interactive` on a non-manifold mesh

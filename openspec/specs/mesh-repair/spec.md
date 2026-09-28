@@ -151,23 +151,19 @@ The system SHALL provide a diagnostic evaluation function that analyzes a mesh a
 - **THEN** the diagnostic reports watertight status as false with accurate positive counts for open edges and non-manifold edges
 
 ### Requirement: Incremental Pipeline Repair Escalation
-The repair pipeline SHALL support incremental execution on an existing in-memory mesh, applying only the supplementary repairs of higher profiles (`Medium` after `Light`, `Max` after `Medium`, `Extra` after `Max`, `Ultra` after `Extra`, or `Simplify` after `Ultra`) without re-running earlier completed passes from scratch.
+The repair pipeline SHALL support incremental execution on an existing in-memory mesh, applying only the supplementary repairs of higher profiles (`Medium` after `Light`, `Max` after `Medium`, `Extra` after `Max`, or `Simplify` after `Extra`) without re-running earlier completed passes from scratch. Automated escalation sequences SHALL terminate at `Extra` (or `Simplify`); the `Ultra` volumetric reconstruction pipeline SHALL NOT be included in automated or interactive escalation chains and SHALL only be invoked when explicitly specified.
 
 #### Scenario: Incremental medium escalation on light repaired mesh
 - **WHEN** a mesh that has undergone light repair is escalated to medium repair
 - **THEN** the system applies island pruning, non-manifold decoupling, and ear-clipping hole capping directly to the mesh without repeating initial vertex welding or duplicate face searches
 
-#### Scenario: Incremental simplification on max repaired mesh
-- **WHEN** a mesh that has undergone max repair is escalated to simplification
-- **THEN** the system applies QEM simplification and a realignment pass directly to the max-repaired mesh
-
 #### Scenario: Incremental extra escalation on max repaired mesh
 - **WHEN** a mesh that has undergone max repair is escalated to extra repair
 - **THEN** the system applies boundary edge stitching and open-shell pruning without repeating earlier passes
 
-#### Scenario: Incremental ultra escalation on extra repaired mesh
-- **WHEN** a mesh that has undergone extra repair is escalated to ultra repair
-- **THEN** the system applies pre-simplification, SDF voxelization, and dual contouring extraction to produce a watertight manifold mesh
+#### Scenario: Incremental simplification on extra repaired mesh
+- **WHEN** a mesh that has undergone extra repair is escalated to simplification
+- **THEN** the system applies QEM simplification and a realignment pass directly to the extra-repaired mesh without invoking ultra reconstruction
 
 ### Requirement: Robust Ear-Clipping Hole Triangulation
 The system SHALL detect boundary loops of open edges (degree 1) of arbitrary length, split self-touching (figure-8 / bowtie) loops into simple loops at shared contact vertices, project each loop onto its best-fit plane, and triangulate the interior using ear clipping to guarantee valid winding and prevent self-intersection.

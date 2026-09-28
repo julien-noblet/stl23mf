@@ -62,14 +62,15 @@ pub enum RepairLevel {
 }
 
 impl RepairLevel {
-    /// Returns the next higher repair level, or None if already at Ultra.
+    /// Returns the next higher repair level, or None if already at Extra.
+    /// Note: Ultra is a destructive volumetric reconstruction and is never auto-escalated.
     pub fn next_level(&self) -> Option<RepairLevel> {
         match self {
             RepairLevel::None => Some(RepairLevel::Light),
             RepairLevel::Light => Some(RepairLevel::Medium),
             RepairLevel::Medium => Some(RepairLevel::Max),
             RepairLevel::Max => Some(RepairLevel::Extra),
-            RepairLevel::Extra => Some(RepairLevel::Ultra),
+            RepairLevel::Extra => None,
             RepairLevel::Ultra => None,
         }
     }
@@ -836,7 +837,8 @@ mod tests {
         assert_eq!(RepairLevel::Light.next_level(), Some(RepairLevel::Medium));
         assert_eq!(RepairLevel::Medium.next_level(), Some(RepairLevel::Max));
         assert_eq!(RepairLevel::Max.next_level(), Some(RepairLevel::Extra));
-        assert_eq!(RepairLevel::Extra.next_level(), Some(RepairLevel::Ultra));
+        // Ultra is excluded from automatic escalation: Extra is the terminal level
+        assert_eq!(RepairLevel::Extra.next_level(), None);
         assert_eq!(RepairLevel::Ultra.next_level(), None);
     }
 
@@ -966,5 +968,38 @@ mod tests {
         let report = pipeline.escalate_to_simplify(&mut mesh, &opts);
         assert!(report.triangles_simplified > 0);
         assert!(mesh.triangle_count() < init_tris);
+    }
+
+    #[test]
+    fn test_explicit_escalate_to_ultra() {
+        let mut mesh = Mesh::new();
+        // A cube missing 1 face (open, non-manifold)
+        let v0 = mesh.add_vertex(0.0, 0.0, 0.0);
+        let v1 = mesh.add_vertex(10.0, 0.0, 0.0);
+        let v2 = mesh.add_vertex(10.0, 10.0, 0.0);
+        let v3 = mesh.add_vertex(0.0, 10.0, 0.0);
+        let v4 = mesh.add_vertex(0.0, 0.0, 10.0);
+        let v5 = mesh.add_vertex(10.0, 0.0, 10.0);
+        let v6 = mesh.add_vertex(10.0, 10.0, 10.0);
+        let v7 = mesh.add_vertex(0.0, 10.0, 10.0);
+
+        mesh.add_triangle(v0, v2, v1);
+        mesh.add_triangle(v0, v3, v2);
+        mesh.add_triangle(v0, v1, v5);
+        mesh.add_triangle(v0, v5, v4);
+        mesh.add_triangle(v3, v6, v2);
+        mesh.add_triangle(v3, v7, v6);
+        mesh.add_triangle(v0, v4, v7);
+        mesh.add_triangle(v0, v7, v3);
+        mesh.add_triangle(v1, v2, v6);
+        mesh.add_triangle(v1, v6, v5);
+
+        let pipeline = RepairPipeline::new(RepairLevel::Ultra);
+        let report = pipeline.apply(&mut mesh);
+        assert!(report.final_triangles > 0);
+        let health = MeshHealth::analyze(&mesh);
+        assert!(health.is_watertight);
+        assert_eq!(health.open_edges, 0);
+        assert_eq!(health.non_manifold_edges, 0);
     }
 }

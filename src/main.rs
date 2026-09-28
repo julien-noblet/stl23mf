@@ -26,7 +26,7 @@ pub struct Cli {
     #[arg(short, long)]
     pub force: bool,
 
-    /// Repair level to apply: none, light, medium, max, extra, ultra
+    /// Repair level to apply: none, light, medium, max, extra, ultra (ultra is volumetric and manual-only)
     #[arg(short, long, default_value = "light", value_name = "LEVEL")]
     pub repair: String,
 
@@ -51,7 +51,7 @@ pub struct Cli {
     #[arg(long, value_name = "PERCENT")]
     pub decimate: Option<f32>,
 
-    /// Automatically escalate repair levels without prompting if mesh is not manifold
+    /// Automatically escalate repair levels without prompting if mesh is not manifold (escalates up to extra and simplify)
     #[arg(long, conflicts_with = "non_interactive")]
     pub auto_heal: bool,
 
@@ -265,7 +265,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 false
             } else {
                 print!(
-                    "Repair level 'ultra' reached but mesh is still non-manifold ({}). Attempt QEM mesh simplification (--simplify extra-high)? [y/N]: ",
+                    "Repair level '{}' reached but mesh is still non-manifold ({}). Attempt QEM mesh simplification (--simplify extra-high)? [y/N]: ",
+                    current_level,
                     health.defect_description()
                 );
                 let _ = std::io::stdout().flush();
@@ -296,6 +297,12 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         } else {
             break;
         }
+    }
+
+    if !health.is_watertight && current_level != RepairLevel::Ultra {
+        eprintln!(
+            "Tip: Mesh remains non-manifold. Destructive volumetric reconstruction can be performed explicitly via '--repair ultra'."
+        );
     }
 
     // In all cases, display the state at the end
@@ -341,5 +348,26 @@ mod tests {
         // auto-heal and non-interactive conflict
         let args_conflict = ["stl23mf", "model.stl", "--auto-heal", "--non-interactive"];
         assert!(Cli::try_parse_from(args_conflict).is_err());
+    }
+
+    #[test]
+    fn test_auto_heal_ladder_excludes_ultra() {
+        let mut level = RepairLevel::None;
+        let mut visited = Vec::new();
+        while let Some(next) = level.next_level() {
+            visited.push(next);
+            level = next;
+        }
+        assert_eq!(
+            visited,
+            vec![
+                RepairLevel::Light,
+                RepairLevel::Medium,
+                RepairLevel::Max,
+                RepairLevel::Extra
+            ]
+        );
+        // Ensure Ultra is NEVER in the auto-heal escalation sequence
+        assert!(!visited.contains(&RepairLevel::Ultra));
     }
 }
