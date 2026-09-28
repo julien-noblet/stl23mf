@@ -10,7 +10,7 @@ use stl23mf::{
     SimplifyPreset,
 };
 
-fn print_repair_report(report: &RepairReport) {
+fn print_repair_report(progress: &ProgressReporter, report: &RepairReport) {
     let mut details = Vec::new();
     if report.vertices_welded > 0 {
         details.push(format!("welded {} vertices", report.vertices_welded));
@@ -51,12 +51,18 @@ fn print_repair_report(report: &RepairReport) {
             report.triangles_simplified
         ));
     }
+    if report.triangles_planar_simplified > 0 {
+        details.push(format!(
+            "planar simplified {} triangles",
+            report.triangles_planar_simplified
+        ));
+    }
     if report.normals_flipped > 0 {
         details.push(format!("flipped {} normals", report.normals_flipped));
     }
     details.push(format!("final vertices: {}", report.final_vertices));
     details.push(format!("final triangles: {}", report.final_triangles));
-    println!("Repair report: {}", details.join(", "));
+    progress.println(format!("Repair report: {}", details.join(", ")));
 }
 
 fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
@@ -91,6 +97,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             .with_repair(level, cli.weld_tolerance)
             .with_min_island_faces(cli.min_island_faces)
             .with_simplify_options(simplify_opts)
+            .with_planar_simplification(cli.simplify_planar, cli.planar_angle)
             .with_force(cli.force)
             .with_auto_heal(cli.auto_heal)
             .with_non_interactive(cli.non_interactive)
@@ -150,12 +157,13 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
 
     let mut pipeline = RepairPipeline::new(level)
         .with_weld_tolerance(cli.weld_tolerance)
-        .with_min_island_faces(cli.min_island_faces);
+        .with_min_island_faces(cli.min_island_faces)
+        .with_planar_simplification(cli.simplify_planar, cli.planar_angle);
     if let Some(ref opts) = simplify_opts {
         pipeline = pipeline.with_simplify_options(opts.clone());
     }
 
-    let mut report = if level != RepairLevel::None || simplify_opts.is_some() {
+    let mut report = if level != RepairLevel::None || simplify_opts.is_some() || cli.simplify_planar {
         if cli.verbose >= 1 {
             progress.println(format!(
                 "Applying initial mesh repair (level: {}, weld tolerance: {})...",
@@ -163,9 +171,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             ));
         }
         let rep = pipeline.apply(&mut mesh);
-        if progress.is_silent() {
-            print_repair_report(&rep);
-        }
+        print_repair_report(&progress, &rep);
         rep
     } else {
         RepairReport {
@@ -181,7 +187,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     let mut health = MeshHealth::analyze(&mesh);
     let can_prompt = !cli.non_interactive && std::io::stdin().is_terminal();
     let mut current_level = level;
-    let has_simplified = simplify_opts.is_some();
+    let has_simplified = simplify_opts.is_some() || cli.simplify_planar;
 
     let mut best_mesh = mesh.clone();
     let mut best_health = health.clone();
@@ -217,9 +223,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 progress.println(format!("Escalating repair level to '{}'...", next_lvl));
                 let delta = pipeline.escalate_to_level(&mut mesh, next_lvl);
                 report.merge(&delta);
-                if progress.is_silent() {
-                    print_repair_report(&delta);
-                }
+                print_repair_report(&progress, &delta);
                 current_level = next_lvl;
                 health = MeshHealth::analyze(&mesh);
 
@@ -280,9 +284,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 };
                 let delta = pipeline.escalate_to_simplify(&mut mesh, &default_simp_opts);
                 report.merge(&delta);
-                if progress.is_silent() {
-                    print_repair_report(&delta);
-                }
+                print_repair_report(&progress, &delta);
                 health = MeshHealth::analyze(&mesh);
                 let simp_rank = 6;
                 if health.is_strictly_better(&best_health, simp_rank, best_level_rank) {

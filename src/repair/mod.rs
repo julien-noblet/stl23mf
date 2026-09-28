@@ -1,6 +1,7 @@
 pub mod cleanup;
 pub mod diagnostics;
 pub mod normals;
+pub mod planar;
 pub mod simplify;
 pub mod voxel;
 pub mod welding;
@@ -13,6 +14,7 @@ pub use cleanup::{
     remove_duplicate_faces, remove_non_manifold_sheets, split_tangent_seams, stitch_boundary_gaps,
 };
 pub use normals::unify_normals;
+pub use planar::simplify_planar_mesh;
 pub use simplify::{simplify_mesh, SimplifyOptions, SimplifyPreset, SymMat};
 pub use voxel::voxel_remesh;
 pub use welding::{compact_vertices, weld_vertices};
@@ -32,6 +34,7 @@ pub struct RepairReport {
     pub seams_split: usize,
     pub normals_flipped: usize,
     pub triangles_simplified: usize,
+    pub triangles_planar_simplified: usize,
 }
 
 impl RepairReport {
@@ -48,6 +51,7 @@ impl RepairReport {
         self.seams_split += other.seams_split;
         self.normals_flipped += other.normals_flipped;
         self.triangles_simplified += other.triangles_simplified;
+        self.triangles_planar_simplified += other.triangles_planar_simplified;
     }
 }
 
@@ -125,6 +129,7 @@ pub struct RepairPipeline {
     pub weld_tolerance: f32,
     pub min_island_faces: usize,
     pub simplify_options: Option<SimplifyOptions>,
+    pub planar_simplification: Option<f32>,
 }
 
 impl Default for RepairPipeline {
@@ -134,6 +139,7 @@ impl Default for RepairPipeline {
             weld_tolerance: 1e-4,
             min_island_faces: 4,
             simplify_options: None,
+            planar_simplification: None,
         }
     }
 }
@@ -161,11 +167,20 @@ impl RepairPipeline {
         self
     }
 
+    pub fn with_planar_simplification(mut self, enabled: bool, angle_tolerance: f32) -> Self {
+        if enabled {
+            self.planar_simplification = Some(angle_tolerance);
+        } else {
+            self.planar_simplification = None;
+        }
+        self
+    }
+
     pub fn apply(&self, mesh: &mut crate::mesh::Mesh) -> RepairReport {
         let initial_vertices = mesh.vertex_count();
         let initial_triangles = mesh.triangle_count();
 
-        if self.level == RepairLevel::None && self.simplify_options.is_none() {
+        if self.level == RepairLevel::None && self.simplify_options.is_none() && self.planar_simplification.is_none() {
             return RepairReport {
                 initial_vertices,
                 final_vertices: initial_vertices,
@@ -180,6 +195,7 @@ impl RepairPipeline {
                 seams_split: 0,
                 normals_flipped: 0,
                 triangles_simplified: 0,
+                triangles_planar_simplified: 0,
             };
         }
 
@@ -192,6 +208,7 @@ impl RepairPipeline {
         let mut total_seams = 0;
         let mut total_normals_flipped = 0;
         let mut total_simplified = 0;
+        let mut total_planar_simplified = 0;
 
         let apply_light_pass = |m: &mut crate::mesh::Mesh,
                                 weld_tol: f32|
@@ -289,13 +306,30 @@ impl RepairPipeline {
             )
         };
 
-        match self.level {
-            RepairLevel::None => {
-                // If None was selected but simplify_options were explicitly set
-                if let Some(ref opts) = self.simplify_options {
-                    total_simplified += simplify_mesh(mesh, opts);
-                }
+        // Step 1: Minimal topology prep (welding and degenerate face removal)
+        if self.level != RepairLevel::None {
+            let w0 = weld_vertices(mesh, self.weld_tolerance);
+            let deg0 = remove_degenerate_faces(mesh);
+            if w0 > 0 || deg0 > 0 {
+                compact_vertices(mesh);
             }
+            total_welded += w0;
+            total_degenerate += deg0;
+        }
+
+        // Step 2: Early Simplification (planar decimation and/or QEM edge collapse)
+        if let Some(angle_tol) = self.planar_simplification {
+            let p_simp = simplify_planar_mesh(mesh, angle_tol);
+            total_planar_simplified += p_simp;
+        }
+
+        if let Some(ref opts) = self.simplify_options {
+            let simp = simplify_mesh(mesh, opts);
+            total_simplified += simp;
+        }
+
+        match self.level {
+            RepairLevel::None => {}
             RepairLevel::Light => {
                 let (w, deg, dup, int, h, n) = apply_light_pass(mesh, self.weld_tolerance);
                 total_welded += w;
@@ -304,22 +338,6 @@ impl RepairPipeline {
                 total_internal += int;
                 total_holes += h;
                 total_normals_flipped += n;
-
-                // Explicit simplification if requested via options
-                if let Some(ref opts) = self.simplify_options {
-                    let simp = simplify_mesh(mesh, opts);
-                    total_simplified += simp;
-                    if simp > 0 {
-                        let (w2, deg2, dup2, int2, h2, n2) =
-                            apply_light_pass(mesh, self.weld_tolerance);
-                        total_welded += w2;
-                        total_degenerate += deg2;
-                        total_duplicate += dup2;
-                        total_internal += int2;
-                        total_holes += h2;
-                        total_normals_flipped += n2;
-                    }
-                }
             }
             RepairLevel::Medium | RepairLevel::Max => {
                 let (w, deg, dup, int, h, isl, s, n) =
@@ -332,24 +350,6 @@ impl RepairPipeline {
                 total_islands += isl;
                 total_seams += s;
                 total_normals_flipped += n;
-
-                // Simplification is strictly opt-in via simplify_options
-                if let Some(ref opts) = self.simplify_options {
-                    let simp = simplify_mesh(mesh, opts);
-                    total_simplified += simp;
-                    if simp > 0 {
-                        let (w2, deg2, dup2, int2, h2, isl2, s2, n2) =
-                            apply_medium_pass(mesh, self.weld_tolerance, self.min_island_faces);
-                        total_welded += w2;
-                        total_degenerate += deg2;
-                        total_duplicate += dup2;
-                        total_internal += int2;
-                        total_holes += h2;
-                        total_islands += isl2;
-                        total_seams += s2;
-                        total_normals_flipped += n2;
-                    }
-                }
             }
             RepairLevel::Extra => {
                 let (w, deg, dup, int, h, isl, s, n) =
@@ -362,23 +362,6 @@ impl RepairPipeline {
                 total_islands += isl;
                 total_seams += s;
                 total_normals_flipped += n;
-
-                if let Some(ref opts) = self.simplify_options {
-                    let simp = simplify_mesh(mesh, opts);
-                    total_simplified += simp;
-                    if simp > 0 {
-                        let (w2, deg2, dup2, int2, h2, isl2, s2, n2) =
-                            apply_extra_pass(mesh, self.weld_tolerance, self.min_island_faces);
-                        total_welded += w2;
-                        total_degenerate += deg2;
-                        total_duplicate += dup2;
-                        total_internal += int2;
-                        total_holes += h2;
-                        total_islands += isl2;
-                        total_seams += s2;
-                        total_normals_flipped += n2;
-                    }
-                }
             }
             RepairLevel::Ultra => {
                 // Cascade: run max repair first
@@ -394,24 +377,7 @@ impl RepairPipeline {
                 total_normals_flipped += n;
 
                 let max_health = MeshHealth::analyze(mesh);
-                if max_health.is_watertight {
-                    if let Some(ref opts) = self.simplify_options {
-                        let simp = simplify_mesh(mesh, opts);
-                        total_simplified += simp;
-                        if simp > 0 {
-                            let (w2, deg2, dup2, int2, h2, isl2, s2, n2) =
-                                apply_medium_pass(mesh, self.weld_tolerance, self.min_island_faces);
-                            total_welded += w2;
-                            total_degenerate += deg2;
-                            total_duplicate += dup2;
-                            total_internal += int2;
-                            total_holes += h2;
-                            total_islands += isl2;
-                            total_seams += s2;
-                            total_normals_flipped += n2;
-                        }
-                    }
-                } else {
+                if !max_health.is_watertight {
                     let max_mesh = mesh.clone();
                     let mut voxel_mesh = mesh.clone();
                     voxel_remesh(&mut voxel_mesh, 256);
@@ -436,22 +402,6 @@ impl RepairPipeline {
                     } else {
                         // Rollback to max
                         *mesh = max_mesh;
-                        if let Some(ref opts) = self.simplify_options {
-                            let simp = simplify_mesh(mesh, opts);
-                            total_simplified += simp;
-                            if simp > 0 {
-                                let (w2, deg2, dup2, int2, h2, isl2, s2, n2) =
-                                    apply_medium_pass(mesh, self.weld_tolerance, self.min_island_faces);
-                                total_welded += w2;
-                                total_degenerate += deg2;
-                                total_duplicate += dup2;
-                                total_internal += int2;
-                                total_holes += h2;
-                                total_islands += isl2;
-                                total_seams += s2;
-                                total_normals_flipped += n2;
-                            }
-                        }
                     }
                 }
             }
@@ -471,6 +421,7 @@ impl RepairPipeline {
             seams_split: total_seams,
             normals_flipped: total_normals_flipped,
             triangles_simplified: total_simplified,
+            triangles_planar_simplified: total_planar_simplified,
         }
     }
 
@@ -499,6 +450,7 @@ impl RepairPipeline {
             seams_split: 0,
             normals_flipped: n,
             triangles_simplified: 0,
+            triangles_planar_simplified: 0,
         }
     }
 
@@ -539,6 +491,7 @@ impl RepairPipeline {
             seams_split: seams + decoupled,
             normals_flipped: n,
             triangles_simplified: 0,
+            triangles_planar_simplified: 0,
         }
     }
 
@@ -568,6 +521,7 @@ impl RepairPipeline {
             seams_split: 0,
             normals_flipped: n,
             triangles_simplified: 0,
+            triangles_planar_simplified: 0,
         }
     }
 
@@ -620,6 +574,7 @@ impl RepairPipeline {
             seams_split: decoupled,
             normals_flipped: n,
             triangles_simplified: 0,
+            triangles_planar_simplified: 0,
         }
     }
 
@@ -644,6 +599,7 @@ impl RepairPipeline {
                 seams_split: 0,
                 normals_flipped: 0,
                 triangles_simplified: 0,
+                triangles_planar_simplified: 0,
             };
         }
 
@@ -673,6 +629,7 @@ impl RepairPipeline {
                 seams_split: 0,
                 normals_flipped: n,
                 triangles_simplified: 0,
+                triangles_planar_simplified: 0,
             }
         } else {
             // Keep prior mesh
@@ -690,6 +647,7 @@ impl RepairPipeline {
                 seams_split: 0,
                 normals_flipped: 0,
                 triangles_simplified: 0,
+                triangles_planar_simplified: 0,
             }
         }
     }
@@ -732,6 +690,7 @@ impl RepairPipeline {
             seams_split: 0,
             normals_flipped: n,
             triangles_simplified: simp,
+            triangles_planar_simplified: 0,
         }
     }
 
@@ -756,6 +715,7 @@ impl RepairPipeline {
                 seams_split: 0,
                 normals_flipped: 0,
                 triangles_simplified: 0,
+                triangles_planar_simplified: 0,
             },
             RepairLevel::Light => self.escalate_to_light(mesh),
             RepairLevel::Medium => self.escalate_to_medium(mesh),
@@ -812,6 +772,53 @@ mod tests {
         assert_eq!(report.final_triangles, 2);
         assert_eq!(report.normals_flipped, 1);
         assert_eq!(report.triangles_simplified, 0);
+        assert_eq!(report.triangles_planar_simplified, 0);
+    }
+
+    #[test]
+    fn test_repair_pipeline_planar_simplification_builder() {
+        let pipeline = RepairPipeline::new(RepairLevel::Max)
+            .with_planar_simplification(true, 1.5);
+        assert_eq!(pipeline.planar_simplification, Some(1.5));
+
+        let pipeline_disabled = pipeline.with_planar_simplification(false, 0.5);
+        assert_eq!(pipeline_disabled.planar_simplification, None);
+    }
+
+    #[test]
+    fn test_repair_pipeline_early_planar_simplification_with_repair_max() {
+        let mut mesh = Mesh::new();
+        // 18x18 grid of squares = 324 squares = 648 triangles (>64 boundary vertices)
+        let n = 18;
+        let mut vert_grid = vec![vec![0u32; n + 1]; n + 1];
+        for y in 0..=n {
+            for x in 0..=n {
+                vert_grid[y][x] = mesh.add_vertex(x as f32, y as f32, 0.0);
+            }
+        }
+        for y in 0..n {
+            for x in 0..n {
+                let v00 = vert_grid[y][x];
+                let v10 = vert_grid[y][x + 1];
+                let v11 = vert_grid[y + 1][x + 1];
+                let v01 = vert_grid[y + 1][x];
+                mesh.add_triangle(v00, v10, v11);
+                mesh.add_triangle(v00, v11, v01);
+            }
+        }
+
+        assert_eq!(mesh.triangle_count(), 648);
+        assert_eq!(mesh.vertex_count(), 19 * 19);
+
+        let pipeline = RepairPipeline::new(RepairLevel::Max)
+            .with_planar_simplification(true, 0.5);
+        let report = pipeline.apply(&mut mesh);
+
+        // 72 boundary vertices -> 70 triangles. 648 - 70 = 578 triangles removed.
+        assert_eq!(report.triangles_planar_simplified, 578);
+        assert_eq!(report.final_triangles, 70);
+        assert_eq!(mesh.triangle_count(), 70);
+        assert_eq!(mesh.vertex_count(), 72);
     }
 
     #[test]

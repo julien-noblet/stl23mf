@@ -45,6 +45,14 @@ pub struct Cli {
     #[arg(long, value_name = "PERCENT")]
     pub decimate: Option<f32>,
 
+    /// Simplify coplanar facets without edge collapse on boundaries or features
+    #[arg(long)]
+    pub simplify_planar: bool,
+
+    /// Maximum normal angular deviation (in degrees) for coplanar facet decimation
+    #[arg(long, default_value_t = 0.5, value_name = "DEGREES")]
+    pub planar_angle: f32,
+
     /// Automatically escalate repair levels without prompting if mesh is not manifold (escalates up to extra and simplify)
     #[arg(long, conflicts_with = "non_interactive")]
     pub auto_heal: bool,
@@ -97,5 +105,24 @@ mod tests {
         let args = vec!["stl23mf", "input.stl"];
         let cli = Cli::try_parse_from(args).expect("Failed to parse default");
         assert!(!cli.progress);
+    }
+
+    #[test]
+    fn test_cli_simplify_planar_flags() {
+        let args = vec!["stl23mf", "input.stl", "--simplify-planar"];
+        let cli = Cli::try_parse_from(args).expect("Failed to parse --simplify-planar");
+        assert!(cli.simplify_planar);
+        assert!((cli.planar_angle - 0.5).abs() < f32::EPSILON);
+
+        let args2 = vec![
+            "stl23mf",
+            "input.stl",
+            "--simplify-planar",
+            "--planar-angle",
+            "1.2",
+        ];
+        let cli2 = Cli::try_parse_from(args2).expect("Failed to parse --planar-angle");
+        assert!(cli2.simplify_planar);
+        assert!((cli2.planar_angle - 1.2).abs() < 1e-5);
     }
 }

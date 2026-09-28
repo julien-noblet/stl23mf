@@ -449,6 +449,7 @@ pub struct BatchProcessor {
     pub weld_tolerance: f32,
     pub min_island_faces: usize,
     pub simplify_options: Option<crate::SimplifyOptions>,
+    pub planar_simplification: Option<f32>,
     pub force: bool,
     pub auto_heal: bool,
     pub non_interactive: bool,
@@ -468,6 +469,7 @@ impl BatchProcessor {
             weld_tolerance: 1e-4,
             min_island_faces: 4,
             simplify_options: None,
+            planar_simplification: None,
             force: false,
             auto_heal: false,
             non_interactive: false,
@@ -497,6 +499,15 @@ impl BatchProcessor {
 
     pub fn with_simplify_options(mut self, options: Option<crate::SimplifyOptions>) -> Self {
         self.simplify_options = options;
+        self
+    }
+
+    pub fn with_planar_simplification(mut self, enabled: bool, angle_tolerance: f32) -> Self {
+        if enabled {
+            self.planar_simplification = Some(angle_tolerance);
+        } else {
+            self.planar_simplification = None;
+        }
         self
     }
 
@@ -668,10 +679,14 @@ impl BatchProcessor {
                             );
                             let (rep, health) = if self.repair_level != crate::RepairLevel::None
                                 || self.simplify_options.is_some()
+                                || self.planar_simplification.is_some()
                             {
                                 let mut pipeline = crate::RepairPipeline::new(self.repair_level)
                                     .with_weld_tolerance(self.weld_tolerance)
                                     .with_min_island_faces(self.min_island_faces);
+                                if let Some(angle) = self.planar_simplification {
+                                    pipeline = pipeline.with_planar_simplification(true, angle);
+                                }
                                 if let Some(ref opts) = self.simplify_options {
                                     pipeline = pipeline.with_simplify_options(opts.clone());
                                 }
@@ -830,6 +845,9 @@ impl BatchProcessor {
                                 }
                                 if rep.triangles_simplified > 0 {
                                     parts.push(format!("{} simplified", rep.triangles_simplified));
+                                }
+                                if rep.triangles_planar_simplified > 0 {
+                                    parts.push(format!("{} planar simplified", rep.triangles_planar_simplified));
                                 }
                                 parts.push(format!("{} flipped", rep.normals_flipped));
                                 let tag = if health.is_watertight {

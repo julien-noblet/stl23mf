@@ -324,3 +324,52 @@ fn test_cli_auto_heal_escalation_rollback() {
     );
 }
 
+#[test]
+fn test_cli_simplify_planar_with_progress_and_repair_max() {
+    let dir = tempdir().expect("Failed to create tempdir");
+    let stl_path = dir.path().join("grid_planar.stl");
+    let threemf_path = dir.path().join("grid_planar.3mf");
+
+    // 18x18 plane: 648 triangles, 72 perimeter vertices
+    create_synthetic_subdivided_plane_stl(&stl_path, 18);
+
+    let bin = env!("CARGO_BIN_EXE_stl23mf");
+    let output = Command::new(bin)
+        .arg(&stl_path)
+        .arg("-o")
+        .arg(&threemf_path)
+        .arg("--simplify-planar")
+        .arg("--planar-angle")
+        .arg("0.5")
+        .arg("--repair")
+        .arg("max")
+        .arg("--progress")
+        .arg("--non-interactive")
+        .output()
+        .expect("Failed to execute stl23mf CLI");
+
+    assert!(output.status.success(), "CLI output: {:?}", output);
+    assert!(threemf_path.exists());
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let combined = format!("{}\n{}", stdout, stderr);
+
+    assert!(
+        combined.contains("planar simplified"),
+        "Output should display planar simplified metrics: {}",
+        combined
+    );
+
+    let mesh_repaired = stl23mf::io::read_3mf_from_file(&threemf_path).expect("Read 3MF");
+    // Original: 648 triangles. Simplified to 70 triangles.
+    assert!(
+        mesh_repaired.triangle_count() < 648,
+        "Triangles should be reduced from 648: got {}",
+        mesh_repaired.triangle_count()
+    );
+    assert_eq!(mesh_repaired.triangle_count(), 70);
+    assert_eq!(mesh_repaired.vertex_count(), 72);
+}
+
+
