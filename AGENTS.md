@@ -1,0 +1,32 @@
+# stl23mf Development & Architecture Guidelines
+
+Directives, invariants géométriques et règles de workflow pour le développement de `stl23mf` (outil de conversion et réparation de maillages STL / 3MF en Rust).
+
+## 1. Invariants Géométriques & Parsing 3MF
+
+- **Résolution des Composants & Assemblages 3MF** :
+  - Les fichiers 3MF peuvent définir des objets hiérarchiques contenant des `<components>` référençant d'autres `<object>` via `objectid`.
+  - Toujours résoudre les composants de façon récursive avec détection de cycle.
+  - Appliquer les matrices de transformation affines (`transform` : 12 flottants représentant une matrice 4x3 row-major) sur les éléments `<component>` et `<build><item>` pour positionner correctement les sommets résolus.
+- **Garde-fous Maillages Vides (Empty Meshes)** :
+  - Un maillage sans sommet ou sans triangle (`total_edges == 0` ou `triangle_count == 0`) ne doit **jamais** entrer dans une boucle d'escalade de réparation ou de simplification.
+  - Sortir/bypasser immédiatement avec un avertissement explicite dès le chargement ou l'évaluation initiale si un maillage est vide.
+- **Santé du Maillage & Calcul de Pénalités (MeshHealth)** :
+  - Dans `is_strictly_better` et les sélections de rollback, les maillages vides sont disqualifiés d'office et ne doivent jamais remporter de départage.
+  - Ne jamais afficher l'entier brut non signé maximal (`usize::MAX` / `18446744073709551615`) dans les logs utilisateur ; formater la métrique en `"disqualified"` ou `"infinite"`.
+
+## 2. Environnement & Outillage (Nix & Cargo)
+
+- **Nix Flake DevShell** :
+  - Le dépôt dispose d'un `flake.nix` fournissant la toolchain Rust, Cargo, Clippy et rustfmt.
+  - En l'absence de shell actif via direnv, exécuter les commandes via le devShell Nix :
+    ```bash
+    nix develop -c cargo check
+    nix develop -c cargo test
+    ```
+- **Optimisation des commandes CLI** :
+  - Respecter la convention RTK en préfixant les commandes shell (`rtk cargo test`, `rtk git status`).
+
+## 3. Spécifications & Workflow OpenSpec
+
+- Toute évolution des algorithmes de réparation, des formats d'E/S ou des options CLI doit suivre les conventions OpenSpec présentes dans `.agents/skills/openspec-*` et synchroniser les deltas de spécifications dans `openspec/`.
