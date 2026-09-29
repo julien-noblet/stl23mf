@@ -707,7 +707,7 @@ impl BatchProcessor {
                                     5,
                                     format!("Topology {}", entry.relative_path.display()),
                                 );
-                                while !health.is_watertight {
+                                while !health.is_watertight && health.total_edges > 0 && mesh.triangle_count() > 0 {
                                     if let Some(next_lvl) = current_lvl.next_level() {
                                         let should_escalate = if self.auto_heal {
                                             true
@@ -748,9 +748,9 @@ impl BatchProcessor {
                                                     "[{}] Repair level '{}' (penalty: {}) did not improve upon '{}' (penalty: {}). Rolling back to '{}'.",
                                                     entry.relative_path.display(),
                                                     next_lvl,
-                                                    health.penalty_score(),
+                                                    health.format_penalty(),
                                                     best_level_name,
-                                                    best_health.penalty_score(),
+                                                    best_health.format_penalty(),
                                                     best_level_name
                                                 ));
                                                 mesh = best_mesh.clone();
@@ -801,9 +801,9 @@ impl BatchProcessor {
                                                 progress.println(format!(
                                                     "[{}] Simplification (penalty: {}) did not improve upon '{}' (penalty: {}). Rolling back to '{}'.",
                                                     entry.relative_path.display(),
-                                                    health.penalty_score(),
+                                                    health.format_penalty(),
                                                     best_level_name,
-                                                    best_health.penalty_score(),
+                                                    best_health.format_penalty(),
                                                     best_level_name
                                                 ));
                                             }

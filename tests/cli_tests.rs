@@ -372,4 +372,34 @@ fn test_cli_simplify_planar_with_progress_and_repair_max() {
     assert_eq!(mesh_repaired.vertex_count(), 72);
 }
 
+#[test]
+fn test_cli_empty_mesh_bypasses_escalation() {
+    let dir = tempdir().expect("Failed to create tempdir");
+    let stl_path = dir.path().join("empty.stl");
+    let threemf_path = dir.path().join("empty.3mf");
+
+    let mut f = File::create(&stl_path).expect("Create empty STL");
+    f.write_all(b"solid empty\nendsolid empty\n").unwrap();
+
+    let bin = env!("CARGO_BIN_EXE_stl23mf");
+    let output = Command::new(bin)
+        .arg(&stl_path)
+        .arg("-o")
+        .arg(&threemf_path)
+        .arg("--auto-heal")
+        .output()
+        .expect("Failed to execute stl23mf CLI");
+
+    assert!(output.status.success(), "CLI output: {:?}", output);
+    assert!(threemf_path.exists());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let combined = format!("{}\n{}", stdout, stderr);
+
+    assert!(!combined.contains("Rolling back"));
+    assert!(!combined.contains("18446744073709551615"));
+    assert!(!combined.contains("Escalating repair level"));
+    assert!(combined.contains("Loaded mesh: 0 vertices, 0 triangles"));
+}
+
 

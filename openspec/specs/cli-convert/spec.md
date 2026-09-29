@@ -107,7 +107,8 @@ The CLI SHALL accept an `--auto-heal` flag to automatically escalate through rep
 The CLI SHALL accept a `--non-interactive` flag to suppress all prompts and retain the user-specified repair level without escalating.
 In batch mode, interactive escalation SHALL be prompted for each non-manifold file encountered unless `--auto-heal` or `--non-interactive` is provided.
 
-During interactive escalation and `--auto-heal`, the CLI SHALL track the best candidate mesh across all attempted tiers according to topological health (watertight manifold prioritized, followed by lowest penalty score `(non_manifold_edges * 2) + open_edges`, with lower repair levels preferred on ties). If a subsequent repair tier produces a worse topological result than an earlier tier, the CLI SHALL rollback to the best candidate mesh and notify the user.
+During interactive escalation and `--auto-heal`, the CLI SHALL track the best candidate mesh across all attempted tiers according to topological health (watertight manifold prioritized, followed by lowest penalty score `(non_manifold_edges * 2) + open_edges`, with lower repair levels preferred on ties). If a subsequent repair tier produces a worse topological result than an earlier tier, the CLI SHALL rollback to the best candidate mesh and notify the user. When candidate rollback messages are logged, penalty scores for disqualified empty meshes SHALL be displayed as `disqualified` rather than raw integer values (`18446744073709551615`).
+If the input mesh contains zero triangles (`triangles == 0`), the CLI SHALL bypass repair escalation and `--auto-heal` loops completely.
 
 #### Scenario: Interactive escalation accepted by user
 - **WHEN** the user runs `stl23mf model.stl` without flags and the model has open boundary edges after light repair in an interactive terminal
@@ -132,6 +133,14 @@ During interactive escalation and `--auto-heal`, the CLI SHALL track the best ca
 #### Scenario: Escalation rolls back when higher tier degrades mesh
 - **WHEN** repair escalation proceeds to `extra` or `simplify` and produces a higher defect score than `max`
 - **THEN** the CLI automatically rolls back to the `max` candidate mesh, informs the user of the rollback, and writes the `max` result
+
+#### Scenario: Empty mesh bypasses repair escalation
+- **WHEN** a mesh with 0 triangles is processed with `--auto-heal` or in interactive mode
+- **THEN** the CLI skips the escalation loop and reports non-manifold status without iterating through repair levels
+
+#### Scenario: Rollback displays clean penalty formatting
+- **WHEN** a repair tier degrades a mesh or produces a disqualified state during escalation
+- **THEN** the CLI formats any infinite or disqualified penalty score as `disqualified` rather than printing raw maximum unsigned integer values
 
 ### Requirement: Execution Verbosity and Progress Tracing
 The CLI SHALL support cumulative `-v` flags (`-v`, `-vv`, `-vvv`) to control the verbosity of real-time progress logging and final diagnostic depth. Level 0 (no `-v`) outputs standard summary milestones. Level 1 (`-v`) outputs live progress for major repair stages and comprehensive final geometric diagnostics. Level 2 (`-vv`) outputs algorithmic metrics (hole sizes, component counts, pass timings in milliseconds). Level 3 (`-vvv`) outputs deep debug traces including edge indices and quadric collapse metrics.

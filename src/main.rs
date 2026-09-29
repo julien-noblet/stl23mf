@@ -195,7 +195,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     let mut best_level_rank = current_level.rank();
     let mut best_report = report;
 
-    while !health.is_watertight {
+    while !health.is_watertight && health.total_edges > 0 && mesh.triangle_count() > 0 {
         if let Some(next_lvl) = current_level.next_level() {
             let should_escalate = if cli.auto_heal {
                 true
@@ -238,9 +238,9 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     let msg = format!(
                         "Repair level '{}' (penalty: {}) did not improve upon '{}' (penalty: {}). Rolling back to '{}'.",
                         next_lvl,
-                        health.penalty_score(),
+                        health.format_penalty(),
                         best_level_name,
-                        best_health.penalty_score(),
+                        best_health.format_penalty(),
                         best_level_name
                     );
                     progress.println(msg);
@@ -294,9 +294,9 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 } else {
                     let msg = format!(
                         "Simplification (penalty: {}) did not improve upon '{}' (penalty: {}). Rolling back to '{}'.",
-                        health.penalty_score(),
+                        health.format_penalty(),
                         best_level_name,
-                        best_health.penalty_score(),
+                        best_health.format_penalty(),
                         best_level_name
                     );
                     progress.println(msg);
@@ -314,7 +314,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     health = best_health;
     let _ = best_report;
 
-    if !health.is_watertight && current_level != RepairLevel::Ultra {
+    if !health.is_watertight && current_level != RepairLevel::Ultra && health.total_edges > 0 {
         eprintln!(
             "Tip: Mesh remains non-manifold. Destructive volumetric reconstruction can be performed explicitly via '--repair ultra'."
         );

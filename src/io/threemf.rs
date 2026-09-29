@@ -382,21 +382,119 @@ fn extract_thumbnail_target_from_rels(xml: &str) -> Option<String> {
     None
 }
 
+/// Parse a 3MF 4x3 row-major affine transformation matrix consisting of 12 space-delimited floats:
+/// `m00 m01 m02 m10 m11 m12 m20 m21 m22 m30 m31 m32`
+pub fn parse_transform_matrix(s: &str) -> Option<[f32; 12]> {
+    let mut parts = s.split_whitespace();
+    let mut mat = [0.0f32; 12];
+    for val in mat.iter_mut() {
+        *val = parts.next()?.parse().ok()?;
+    }
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(mat)
+}
+
+/// Applies a 3MF 4x3 affine transform matrix to a 3D coordinate (x, y, z):
+/// [x', y', z', 1] = [x, y, z, 1] * M
+pub fn apply_transform(x: f32, y: f32, z: f32, m: &[f32; 12]) -> (f32, f32, f32) {
+    let x_prime = x * m[0] + y * m[3] + z * m[6] + m[9];
+    let y_prime = x * m[1] + y * m[4] + z * m[7] + m[10];
+    let z_prime = x * m[2] + y * m[5] + z * m[8] + m[11];
+    (x_prime, y_prime, z_prime)
+}
+
+#[derive(Debug, Clone, Default)]
+struct ComponentRef {
+    object_id: u32,
+    transform: Option<[f32; 12]>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct RawObject {
+    mesh: Mesh,
+    components: Vec<ComponentRef>,
+}
+
+#[derive(Debug, Clone)]
+struct BuildItem {
+    object_id: u32,
+    transform: Option<[f32; 12]>,
+}
+
+fn resolve_object_mesh(
+    object_id: u32,
+    objects: &HashMap<u32, RawObject>,
+    visiting: &mut std::collections::HashSet<u32>,
+    depth: usize,
+) -> Mesh {
+    if depth > 32 || visiting.contains(&object_id) {
+        return Mesh::new();
+    }
+    visiting.insert(object_id);
+
+    let mut result = Mesh::new();
+    if let Some(raw) = objects.get(&object_id) {
+        // 1. Direct mesh geometry
+        if raw.mesh.triangle_count() > 0 {
+            let base_vertex = result.vertex_count() as u32;
+            for v in &raw.mesh.vertices {
+                result.add_vertex(v.x, v.y, v.z);
+            }
+            for t in &raw.mesh.triangles {
+                result.add_triangle(
+                    t.v1 + base_vertex,
+                    t.v2 + base_vertex,
+                    t.v3 + base_vertex,
+                );
+            }
+        }
+
+        // 2. Child components
+        for comp in &raw.components {
+            let child_mesh = resolve_object_mesh(comp.object_id, objects, visiting, depth + 1);
+            let base_vertex = result.vertex_count() as u32;
+            for v in &child_mesh.vertices {
+                let (x, y, z) = if let Some(ref m) = comp.transform {
+                    apply_transform(v.x, v.y, v.z, m)
+                } else {
+                    (v.x, v.y, v.z)
+                };
+                result.add_vertex(x, y, z);
+            }
+            for t in &child_mesh.triangles {
+                result.add_triangle(
+                    t.v1 + base_vertex,
+                    t.v2 + base_vertex,
+                    t.v3 + base_vertex,
+                );
+            }
+        }
+    }
+
+    visiting.remove(&object_id);
+    result
+}
+
 pub fn parse_model_xml(xml: &str) -> Result<Mesh> {
     let mut reader = XmlReader::from_str(xml);
     reader.config_mut().trim_text(true);
 
     let mut buf = Vec::new();
 
-    let mut objects: HashMap<u32, Mesh> = HashMap::new();
+    let mut objects: HashMap<u32, RawObject> = HashMap::new();
     let mut current_object_id: Option<u32> = None;
-    let mut current_mesh = Mesh::new();
-    let mut build_items: Vec<u32> = Vec::new();
+    let mut current_raw_object = RawObject::default();
+    let mut build_items: Vec<BuildItem> = Vec::new();
 
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) => match e.name().as_ref() {
                 b"object" => {
+                    if let Some(id) = current_object_id {
+                        objects.insert(id, std::mem::take(&mut current_raw_object));
+                    }
                     let mut id = None;
                     for attr in e.attributes().flatten() {
                         if attr.key.as_ref() == b"id" {
@@ -407,11 +505,78 @@ pub fn parse_model_xml(xml: &str) -> Result<Mesh> {
                         }
                     }
                     current_object_id = id;
-                    current_mesh = Mesh::new();
+                    current_raw_object = RawObject::default();
+                }
+                b"component" => {
+                    let mut comp_obj_id = None;
+                    let mut comp_transform = None;
+                    for attr in e.attributes().flatten() {
+                        match attr.key.as_ref() {
+                            b"objectid" => {
+                                if let Ok(val) = String::from_utf8_lossy(&attr.value).parse::<u32>() {
+                                    comp_obj_id = Some(val);
+                                }
+                            }
+                            b"transform" => {
+                                let s = String::from_utf8_lossy(&attr.value);
+                                comp_transform = parse_transform_matrix(&s);
+                            }
+                            _ => {}
+                        }
+                    }
+                    if let Some(obj_id) = comp_obj_id {
+                        current_raw_object.components.push(ComponentRef {
+                            object_id: obj_id,
+                            transform: comp_transform,
+                        });
+                    }
+                }
+                b"item" => {
+                    let mut item_obj_id = None;
+                    let mut item_transform = None;
+                    for attr in e.attributes().flatten() {
+                        match attr.key.as_ref() {
+                            b"objectid" => {
+                                if let Ok(val) = String::from_utf8_lossy(&attr.value).parse::<u32>() {
+                                    item_obj_id = Some(val);
+                                }
+                            }
+                            b"transform" => {
+                                let s = String::from_utf8_lossy(&attr.value);
+                                item_transform = parse_transform_matrix(&s);
+                            }
+                            _ => {}
+                        }
+                    }
+                    if let Some(obj_id) = item_obj_id {
+                        build_items.push(BuildItem {
+                            object_id: obj_id,
+                            transform: item_transform,
+                        });
+                    }
                 }
                 _ => {}
             },
             Ok(Event::Empty(ref e)) => match e.name().as_ref() {
+                b"object" => {
+                    if let Some(id) = current_object_id {
+                        objects.insert(id, std::mem::take(&mut current_raw_object));
+                    }
+                    let mut id = None;
+                    for attr in e.attributes().flatten() {
+                        if attr.key.as_ref() == b"id" {
+                            if let Ok(id_val) = String::from_utf8_lossy(&attr.value).parse::<u32>()
+                            {
+                                id = Some(id_val);
+                            }
+                        }
+                    }
+                    if let Some(i) = id {
+                        objects.insert(i, RawObject::default());
+                    }
+                    current_object_id = None;
+                    current_raw_object = RawObject::default();
+                }
                 b"vertex" => {
                     let mut x = 0.0f32;
                     let mut y = 0.0f32;
@@ -430,7 +595,7 @@ pub fn parse_model_xml(xml: &str) -> Result<Mesh> {
                             _ => {}
                         }
                     }
-                    current_mesh.add_vertex(x, y, z);
+                    current_raw_object.mesh.add_vertex(x, y, z);
                 }
                 b"triangle" => {
                     let mut v1 = 0u32;
@@ -450,16 +615,54 @@ pub fn parse_model_xml(xml: &str) -> Result<Mesh> {
                             _ => {}
                         }
                     }
-                    current_mesh.add_triangle(v1, v2, v3);
+                    current_raw_object.mesh.add_triangle(v1, v2, v3);
+                }
+                b"component" => {
+                    let mut comp_obj_id = None;
+                    let mut comp_transform = None;
+                    for attr in e.attributes().flatten() {
+                        match attr.key.as_ref() {
+                            b"objectid" => {
+                                if let Ok(val) = String::from_utf8_lossy(&attr.value).parse::<u32>() {
+                                    comp_obj_id = Some(val);
+                                }
+                            }
+                            b"transform" => {
+                                let s = String::from_utf8_lossy(&attr.value);
+                                comp_transform = parse_transform_matrix(&s);
+                            }
+                            _ => {}
+                        }
+                    }
+                    if let Some(obj_id) = comp_obj_id {
+                        current_raw_object.components.push(ComponentRef {
+                            object_id: obj_id,
+                            transform: comp_transform,
+                        });
+                    }
                 }
                 b"item" => {
+                    let mut item_obj_id = None;
+                    let mut item_transform = None;
                     for attr in e.attributes().flatten() {
-                        if attr.key.as_ref() == b"objectid" {
-                            if let Ok(id_val) = String::from_utf8_lossy(&attr.value).parse::<u32>()
-                            {
-                                build_items.push(id_val);
+                        match attr.key.as_ref() {
+                            b"objectid" => {
+                                if let Ok(val) = String::from_utf8_lossy(&attr.value).parse::<u32>() {
+                                    item_obj_id = Some(val);
+                                }
                             }
+                            b"transform" => {
+                                let s = String::from_utf8_lossy(&attr.value);
+                                item_transform = parse_transform_matrix(&s);
+                            }
+                            _ => {}
                         }
+                    }
+                    if let Some(obj_id) = item_obj_id {
+                        build_items.push(BuildItem {
+                            object_id: obj_id,
+                            transform: item_transform,
+                        });
                     }
                 }
                 _ => {}
@@ -467,7 +670,7 @@ pub fn parse_model_xml(xml: &str) -> Result<Mesh> {
             Ok(Event::End(ref e)) => {
                 if e.name().as_ref() == b"object" {
                     if let Some(id) = current_object_id {
-                        objects.insert(id, std::mem::take(&mut current_mesh));
+                        objects.insert(id, std::mem::take(&mut current_raw_object));
                     }
                     current_object_id = None;
                 }
@@ -480,26 +683,56 @@ pub fn parse_model_xml(xml: &str) -> Result<Mesh> {
     }
 
     if let Some(id) = current_object_id {
-        objects.insert(id, current_mesh);
+        objects.insert(id, current_raw_object);
     }
 
     let mut combined_mesh = Mesh::new();
+    let mut visiting = std::collections::HashSet::new();
 
-    let object_ids_to_merge: Vec<u32> = if !build_items.is_empty() {
-        build_items
-    } else {
-        let mut ids: Vec<u32> = objects.keys().copied().collect();
-        ids.sort_unstable();
-        ids
-    };
-
-    for id in object_ids_to_merge {
-        if let Some(mesh) = objects.get(&id) {
+    if !build_items.is_empty() {
+        for item in &build_items {
+            let item_mesh = resolve_object_mesh(item.object_id, &objects, &mut visiting, 0);
             let base_vertex = combined_mesh.vertex_count() as u32;
-            for v in &mesh.vertices {
+            for v in &item_mesh.vertices {
+                let (x, y, z) = if let Some(ref m) = item.transform {
+                    apply_transform(v.x, v.y, v.z, m)
+                } else {
+                    (v.x, v.y, v.z)
+                };
+                combined_mesh.add_vertex(x, y, z);
+            }
+            for t in &item_mesh.triangles {
+                combined_mesh.add_triangle(
+                    t.v1 + base_vertex,
+                    t.v2 + base_vertex,
+                    t.v3 + base_vertex,
+                );
+            }
+        }
+    } else {
+        let mut component_targets = std::collections::HashSet::new();
+        for obj in objects.values() {
+            for c in &obj.components {
+                component_targets.insert(c.object_id);
+            }
+        }
+        let mut root_ids: Vec<u32> = objects
+            .keys()
+            .filter(|id| !component_targets.contains(id))
+            .copied()
+            .collect();
+        if root_ids.is_empty() {
+            root_ids = objects.keys().copied().collect();
+        }
+        root_ids.sort_unstable();
+
+        for id in root_ids {
+            let obj_mesh = resolve_object_mesh(id, &objects, &mut visiting, 0);
+            let base_vertex = combined_mesh.vertex_count() as u32;
+            for v in &obj_mesh.vertices {
                 combined_mesh.add_vertex(v.x, v.y, v.z);
             }
-            for t in &mesh.triangles {
+            for t in &obj_mesh.triangles {
                 combined_mesh.add_triangle(
                     t.v1 + base_vertex,
                     t.v2 + base_vertex,
@@ -673,4 +906,81 @@ mod tests {
             read_3mf_from_bytes_with_thumbnail(&bytes_no_thumb).expect("Read 3MF without thumbnail");
         assert!(no_thumb.is_none());
     }
+
+    #[test]
+    fn test_affine_transform_parsing_and_application() {
+        // Identity
+        let id_str = "1 0 0 0 1 0 0 0 1 0 0 0";
+        let id_mat = parse_transform_matrix(id_str).expect("Valid matrix");
+        assert_eq!(apply_transform(1.0, 2.0, 3.0, &id_mat), (1.0, 2.0, 3.0));
+
+        // Translation
+        let trans_str = "1 0 0 0 1 0 0 0 1 10.0 -5.0 2.5";
+        let trans_mat = parse_transform_matrix(trans_str).expect("Valid matrix");
+        assert_eq!(apply_transform(1.0, 2.0, 3.0, &trans_mat), (11.0, -3.0, 5.5));
+
+        // Scaling (2x along X, 3x along Y, 0.5x along Z)
+        let scale_str = "2 0 0 0 3 0 0 0 0.5 0 0 0";
+        let scale_mat = parse_transform_matrix(scale_str).expect("Valid matrix");
+        assert_eq!(apply_transform(2.0, 4.0, 6.0, &scale_mat), (4.0, 12.0, 3.0));
+
+        // 90 deg rotation around Z: x' = -y, y' = x
+        // cos(90) = 0, sin(90) = 1
+        // [ 0 1 0 ]
+        // [-1 0 0 ]
+        // [ 0 0 1 ]
+        // [ 0 0 0 ]
+        let rot_z_str = "0 1 0 -1 0 0 0 0 1 0 0 0";
+        let rot_z_mat = parse_transform_matrix(rot_z_str).expect("Valid matrix");
+        let (rx, ry, rz) = apply_transform(1.0, 0.0, 5.0, &rot_z_mat);
+        assert!((rx - 0.0).abs() < 1e-6);
+        assert!((ry - 1.0).abs() < 1e-6);
+        assert!((rz - 5.0).abs() < 1e-6);
+
+        // Invalid matrix string
+        assert!(parse_transform_matrix("1 0 0").is_none());
+        assert!(parse_transform_matrix("1 0 0 0 1 0 0 0 1 0 0 foo").is_none());
+    }
+
+    #[test]
+    fn test_parse_model_xml_with_components_and_transforms() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+  <resources>
+    <!-- Object 1: Direct mesh (single triangle) -->
+    <object id="1" type="model">
+      <mesh>
+        <vertices>
+          <vertex x="0.0" y="0.0" z="0.0" />
+          <vertex x="1.0" y="0.0" z="0.0" />
+          <vertex x="0.0" y="1.0" z="0.0" />
+        </vertices>
+        <triangles>
+          <triangle v1="0" v2="1" v3="2" />
+        </triangles>
+      </mesh>
+    </object>
+    <!-- Object 2: Assembly component referencing Object 1 with translation X+10 -->
+    <object id="2" type="model">
+      <components>
+        <component objectid="1" transform="1 0 0 0 1 0 0 0 1 10.0 0.0 0.0" />
+      </components>
+    </object>
+  </resources>
+  <build>
+    <!-- Build item instantiating Object 2 with translation Y+20 -->
+    <item objectid="2" transform="1 0 0 0 1 0 0 0 1 0.0 20.0 0.0" />
+  </build>
+</model>"#;
+
+        let mesh = parse_model_xml(xml).expect("Should parse component-based 3MF XML");
+        assert_eq!(mesh.vertex_count(), 3);
+        assert_eq!(mesh.triangle_count(), 1);
+
+        // First vertex (0, 0, 0) translated by component (10, 0, 0) then item (0, 20, 0) -> (10, 20, 0)
+        assert!((mesh.vertices[0].x - 10.0).abs() < 1e-4);
+        assert!((mesh.vertices[0].y - 20.0).abs() < 1e-4);
+        assert!((mesh.vertices[0].z - 0.0).abs() < 1e-4);
+    }
 }
+

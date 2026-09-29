@@ -206,10 +206,19 @@ impl MeshHealth {
 
     /// Evaluates if `self` is strictly better than `other`.
     ///
+    /// - Any candidate with 0 total edges (empty/degenerate) is strictly disqualified.
     /// - Watertight manifold is strictly better than non-watertight.
     /// - For non-watertight, lower penalty score is strictly better.
     /// - If penalty scores are equal, lower tier rank is strictly better (tie-breaker preferring less geometric mutation).
     pub fn is_strictly_better(&self, other: &Self, self_tier: u8, other_tier: u8) -> bool {
+        // Disqualify empty mesh candidates completely
+        if self.total_edges == 0 {
+            return false;
+        }
+        if other.total_edges == 0 {
+            return true;
+        }
+
         if self.is_watertight && !other.is_watertight {
             return true;
         }
@@ -226,6 +235,22 @@ impl MeshHealth {
             false
         } else {
             self_tier < other_tier
+        }
+    }
+
+    /// Returns a human-friendly string representation of the penalty score.
+    /// Returns "disqualified" if the mesh has 0 total edges (empty / degenerate),
+    /// or the numeric penalty score as a string otherwise.
+    pub fn format_penalty(&self) -> String {
+        Self::format_penalty_score(self.penalty_score())
+    }
+
+    /// Formats a raw penalty score, rendering `usize::MAX` as "disqualified".
+    pub fn format_penalty_score(score: usize) -> String {
+        if score == usize::MAX {
+            "disqualified".to_string()
+        } else {
+            score.to_string()
         }
     }
 }
@@ -288,6 +313,26 @@ mod tests {
         // rank 1 (e.g. Light) vs rank 2 (e.g. Medium)
         assert!(non_watertight_b.is_strictly_better(&non_watertight_c, 1, 2));
         assert!(!non_watertight_c.is_strictly_better(&non_watertight_b, 2, 1));
+
+        // Empty mesh (total_edges == 0) is strictly disqualified
+        let empty = MeshHealth {
+            is_watertight: false,
+            open_edges: 0,
+            non_manifold_edges: 0,
+            manifold_edges: 0,
+            total_edges: 0,
+            component_count: 0,
+        };
+        assert_eq!(empty.penalty_score(), usize::MAX);
+        assert_eq!(empty.format_penalty(), "disqualified");
+        assert_eq!(non_watertight_a.format_penalty(), "6");
+        assert_eq!(watertight.format_penalty(), "0");
+
+        // Valid non-watertight beats empty mesh even if empty mesh has lower tier rank
+        assert!(non_watertight_a.is_strictly_better(&empty, 5, 1));
+        assert!(!empty.is_strictly_better(&non_watertight_a, 1, 5));
+        // Empty mesh cannot beat another empty mesh
+        assert!(!empty.is_strictly_better(&empty, 1, 2));
     }
 
     #[test]
