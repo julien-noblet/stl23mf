@@ -2,12 +2,24 @@
 
 Directives, invariants géométriques et règles de workflow pour le développement de `stl23mf` (outil de conversion et réparation de maillages STL / 3MF en Rust).
 
-## 1. Invariants Géométriques & Parsing 3MF
+## 1. Invariants Géométriques & Parsing E/S (STL & 3MF)
 
+- **Robustesse du Parsing STL** :
+  - Accepter indifféremment les fins de ligne CRLF et LF, ainsi que les variations de casse dans les mots-clés ASCII (`VERTEX`, `FACET NORMAL`, `ENDFACET`).
+  - Tolérer la notation scientifique (`1e-5`, `2.5E+2`) et les octets/espaces de padding en fin de fichier.
+  - Rejeter strictement toute coordonnée flottante non finie (`NaN`, `Inf`) dès la désérialisation pour éviter toute contamination géométrique.
 - **Résolution des Composants & Assemblages 3MF** :
+  - Tolérer les préfixes d'espaces de noms XML (ex: `<m:mesh>`, `<m:vertices>`, `<m:triangle>`) en se basant sur le nom local (`local_name()`).
+  - Supporter aussi bien les balises auto-fermantes (`<vertex ... />`) que les balises explicites (`<vertex ...></vertex>`).
+  - Normaliser les séparateurs de chemin Windows (`\`) en slashes (`/`) lors de l'extraction des fichiers du package ZIP.
+  - Valider strictement les index de sommets référencés par les triangles par rapport à la table des sommets.
   - Les fichiers 3MF peuvent définir des objets hiérarchiques contenant des `<components>` référençant d'autres `<object>` via `objectid`.
   - Toujours résoudre les composants de façon récursive avec détection de cycle.
   - Appliquer les matrices de transformation affines (`transform` : 12 flottants représentant une matrice 4x3 row-major) sur les éléments `<component>` et `<build><item>` pour positionner correctement les sommets résolus.
+- **Garde-fous Algorithmiques de Réparation & Rendu** :
+  - **Bouche-trous (Ear-clipping)** : toujours borner le nombre d'itérations (`loop_count <= max_ear_iterations`) et vérifier la non-nullité de l'aire de projection pour éviter les boucles infinies sur contours auto-intersectants.
+  - **Remesh Voxel** : bypasser les maillages 2D/plats (épaisseur nulle sur un axe) et plafonner le nombre total de cellules de grille (`nx * ny * nz <= MAX_VOXEL_CELLS`) pour prévenir les saturations mémoire (OOM).
+  - **Rendu & Caméra** : garantir une échelle strictement positive et finie lors du calcul de la bounding box pour les maillages dégénérés ou plats.
 - **Garde-fous Maillages Vides (Empty Meshes)** :
   - Un maillage sans sommet ou sans triangle (`total_edges == 0` ou `triangle_count == 0`) ne doit **jamais** entrer dans une boucle d'escalade de réparation ou de simplification.
   - Sortir/bypasser immédiatement avec un avertissement explicite dès le chargement ou l'évaluation initiale si un maillage est vide.
