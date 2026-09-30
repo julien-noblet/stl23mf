@@ -311,7 +311,8 @@ pub fn simplify_mesh(mesh: &mut Mesh, options: &SimplifyOptions) -> usize {
                 e1[2] * e2[0] - e1[0] * e2[2],
                 e1[0] * e2[1] - e1[1] * e2[0],
             ];
-            let len = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+            let len =
+                (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
 
             if len > 1e-12 {
                 let n = [normal[0] / len, normal[1] / len, normal[2] / len];
@@ -396,9 +397,7 @@ pub fn simplify_mesh(mesh: &mut Mesh, options: &SimplifyOptions) -> usize {
         .par_iter()
         .filter_map(|tri_opt| *tri_opt)
         .flat_map_iter(|[u, v, w]| [(u, v), (v, w), (w, u)])
-        .filter_map(|(v1, v2)| {
-            eval_candidate(v1, v2, &vert_quadrics, &vert_coords, &vert_epochs)
-        })
+        .filter_map(|(v1, v2)| eval_candidate(v1, v2, &vert_quadrics, &vert_coords, &vert_epochs))
         .filter(|cand| cand.cost <= max_error)
         .collect();
 

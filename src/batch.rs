@@ -575,7 +575,11 @@ impl BatchProcessor {
         let progress = crate::ProgressReporter::new_batch(self.progress, scanned.len() as u64);
 
         for entry in scanned {
-            progress.set_stage(0, 5, format!("Processing {}", entry.relative_path.display()));
+            progress.set_stage(
+                0,
+                5,
+                format!("Processing {}", entry.relative_path.display()),
+            );
             let file_type = detect_file_type(&entry.absolute_path);
             let source_size = std::fs::metadata(&entry.absolute_path)
                 .map(|m| m.len())
@@ -707,7 +711,10 @@ impl BatchProcessor {
                                     5,
                                     format!("Topology {}", entry.relative_path.display()),
                                 );
-                                while !health.is_watertight && health.total_edges > 0 && mesh.triangle_count() > 0 {
+                                while !health.is_watertight
+                                    && health.total_edges > 0
+                                    && mesh.triangle_count() > 0
+                                {
                                     if let Some(next_lvl) = current_lvl.next_level() {
                                         let should_escalate = if self.auto_heal {
                                             true
@@ -731,13 +738,18 @@ impl BatchProcessor {
                                                     next_lvl
                                                 ));
                                             }
-                                            let delta = pipeline.escalate_to_level(&mut mesh, next_lvl);
+                                            let delta =
+                                                pipeline.escalate_to_level(&mut mesh, next_lvl);
                                             rep.merge(&delta);
                                             current_lvl = next_lvl;
                                             health = crate::MeshHealth::analyze(&mesh);
 
                                             let next_rank = next_lvl.rank();
-                                            if health.is_strictly_better(&best_health, next_rank, best_level_rank) {
+                                            if health.is_strictly_better(
+                                                &best_health,
+                                                next_rank,
+                                                best_level_rank,
+                                            ) {
                                                 best_mesh = mesh.clone();
                                                 best_health = health.clone();
                                                 best_level_name = next_lvl.to_string();
@@ -788,12 +800,17 @@ impl BatchProcessor {
                                                 max_error: None,
                                                 decimate_ratio: None,
                                             };
-                                            let delta = pipeline.escalate_to_simplify(&mut mesh, &default_opts);
+                                            let delta = pipeline
+                                                .escalate_to_simplify(&mut mesh, &default_opts);
                                             rep.merge(&delta);
                                             current_simp = Some(default_opts);
                                             health = crate::MeshHealth::analyze(&mesh);
                                             let simp_rank = 6;
-                                            if health.is_strictly_better(&best_health, simp_rank, best_level_rank) {
+                                            if health.is_strictly_better(
+                                                &best_health,
+                                                simp_rank,
+                                                best_level_rank,
+                                            ) {
                                                 best_mesh = mesh;
                                                 best_health = health;
                                                 best_rep = rep;
@@ -847,7 +864,10 @@ impl BatchProcessor {
                                     parts.push(format!("{} simplified", rep.triangles_simplified));
                                 }
                                 if rep.triangles_planar_simplified > 0 {
-                                    parts.push(format!("{} planar simplified", rep.triangles_planar_simplified));
+                                    parts.push(format!(
+                                        "{} planar simplified",
+                                        rep.triangles_planar_simplified
+                                    ));
                                 }
                                 parts.push(format!("{} flipped", rep.normals_flipped));
                                 let tag = if health.is_watertight {
@@ -913,7 +933,9 @@ impl BatchProcessor {
                                     .ok()
                                 } else if self.non_interactive || self.auto_heal || !can_prompt {
                                     Some(existing)
-                                } else if progress.suspend(|| prompt.confirm_generate_thumbnail(true)) {
+                                } else if progress
+                                    .suspend(|| prompt.confirm_generate_thumbnail(true))
+                                {
                                     crate::thumbnail::generate_thumbnail(
                                         &mesh,
                                         &crate::thumbnail::ThumbnailOptions::default(),
@@ -928,7 +950,8 @@ impl BatchProcessor {
                                     &crate::thumbnail::ThumbnailOptions::default(),
                                 )
                                 .ok()
-                            } else if progress.suspend(|| prompt.confirm_generate_thumbnail(false)) {
+                            } else if progress.suspend(|| prompt.confirm_generate_thumbnail(false))
+                            {
                                 crate::thumbnail::generate_thumbnail(
                                     &mesh,
                                     &crate::thumbnail::ThumbnailOptions::default(),

@@ -218,24 +218,15 @@ mod tests {
         // Set pixel at depth 1.0
         fb.set_pixel(5, 5, 1.0, [100, 150, 200, 255]);
         let idx = (5 * 10 + 5) * 4;
-        assert_eq!(
-            &fb.color_buffer[idx..idx + 4],
-            &[100, 150, 200, 255]
-        );
+        assert_eq!(&fb.color_buffer[idx..idx + 4], &[100, 150, 200, 255]);
 
         // Lower depth (behind) should not overwrite
         fb.set_pixel(5, 5, 0.5, [255, 0, 0, 255]);
-        assert_eq!(
-            &fb.color_buffer[idx..idx + 4],
-            &[100, 150, 200, 255]
-        );
+        assert_eq!(&fb.color_buffer[idx..idx + 4], &[100, 150, 200, 255]);
 
         // Higher depth (in front) should overwrite
         fb.set_pixel(5, 5, 2.0, [50, 50, 50, 255]);
-        assert_eq!(
-            &fb.color_buffer[idx..idx + 4],
-            &[50, 50, 50, 255]
-        );
+        assert_eq!(&fb.color_buffer[idx..idx + 4], &[50, 50, 50, 255]);
     }
 
     #[test]
@@ -261,6 +252,9 @@ mod tests {
             .filter(|chunk| chunk[3] == 255)
             .count();
 
-        assert!(colored_count > 0, "Rasterizer should draw pixels for the triangle");
+        assert!(
+            colored_count > 0,
+            "Rasterizer should draw pixels for the triangle"
+        );
     }
 }

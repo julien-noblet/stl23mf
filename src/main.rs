@@ -163,7 +163,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         pipeline = pipeline.with_simplify_options(opts.clone());
     }
 
-    let mut report = if level != RepairLevel::None || simplify_opts.is_some() || cli.simplify_planar {
+    let mut report = if level != RepairLevel::None || simplify_opts.is_some() || cli.simplify_planar
+    {
         if cli.verbose >= 1 {
             progress.println(format!(
                 "Applying initial mesh repair (level: {}, weld tolerance: {})...",
@@ -456,7 +457,12 @@ mod tests {
 
     #[test]
     fn test_cli_parsing_thumbnail_options() {
-        let args = ["stl23mf", "model.stl", "--preview", "--regenerate-thumbnail"];
+        let args = [
+            "stl23mf",
+            "model.stl",
+            "--preview",
+            "--regenerate-thumbnail",
+        ];
         let cli = Cli::try_parse_from(args).unwrap();
         assert!(cli.preview);
         assert!(cli.regenerate_thumbnail);
@@ -468,7 +474,12 @@ mod tests {
         assert!(!cli_no_thumb.regenerate_thumbnail);
 
         // regenerate-thumbnail and no-thumbnail conflict
-        let args_conflict = ["stl23mf", "model.stl", "--regenerate-thumbnail", "--no-thumbnail"];
+        let args_conflict = [
+            "stl23mf",
+            "model.stl",
+            "--regenerate-thumbnail",
+            "--no-thumbnail",
+        ];
         assert!(Cli::try_parse_from(args_conflict).is_err());
     }
 }

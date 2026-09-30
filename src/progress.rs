@@ -52,9 +52,10 @@ impl ProgressReporter {
         .unwrap_or_else(|_| ProgressStyle::default_bar())
         .progress_chars("#>-");
 
-        let task_style = ProgressStyle::with_template(" -> [{bar:20.yellow/dim}] [{pos}/{len}] {msg}")
-            .unwrap_or_else(|_| ProgressStyle::default_bar())
-            .progress_chars("#>-");
+        let task_style =
+            ProgressStyle::with_template(" -> [{bar:20.yellow/dim}] [{pos}/{len}] {msg}")
+                .unwrap_or_else(|_| ProgressStyle::default_bar())
+                .progress_chars("#>-");
 
         let global = multi.add(ProgressBar::new(total_files));
         global.set_style(global_style);

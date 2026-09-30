@@ -186,7 +186,12 @@ impl Camera {
 
         let scale_x = usable_w / extent_x;
         let scale_y = usable_h / extent_y;
-        let scale = scale_x.min(scale_y);
+        let raw_scale = scale_x.min(scale_y);
+        let scale = if raw_scale.is_finite() && raw_scale > 1e-6 {
+            raw_scale
+        } else {
+            1.0
+        };
 
         Self {
             center,
@@ -267,6 +272,28 @@ mod tests {
         let (cx, cy, _) = camera.project(&bbox.center());
         assert!((cx - 256.0).abs() < 1e-3);
         assert!((cy - 256.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn test_camera_projection_flat_mesh() {
+        let mut mesh = Mesh::new();
+        // Flat 2D plane with Z = 0
+        mesh.vertices.push(Vertex::new(0.0, 0.0, 0.0));
+        mesh.vertices.push(Vertex::new(10.0, 10.0, 0.0));
+
+        let bbox = BoundingBox::from_mesh(&mesh).unwrap();
+        let camera = Camera::new_isometric(&bbox, 512, 512);
+
+        assert!(
+            camera.scale.is_finite(),
+            "Scale must be finite for flat plane"
+        );
+        assert!(camera.scale > 0.0, "Scale must be positive for flat plane");
+
+        let (cx, cy, cz) = camera.project(&bbox.center());
+        assert!(cx.is_finite());
+        assert!(cy.is_finite());
+        assert!(cz.is_finite());
     }
 
     #[test]

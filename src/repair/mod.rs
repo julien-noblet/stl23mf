@@ -180,7 +180,10 @@ impl RepairPipeline {
         let initial_vertices = mesh.vertex_count();
         let initial_triangles = mesh.triangle_count();
 
-        if self.level == RepairLevel::None && self.simplify_options.is_none() && self.planar_simplification.is_none() {
+        if self.level == RepairLevel::None
+            && self.simplify_options.is_none()
+            && self.planar_simplification.is_none()
+        {
             return RepairReport {
                 initial_vertices,
                 final_vertices: initial_vertices,
@@ -223,88 +226,90 @@ impl RepairPipeline {
             (w, deg, dup, int, h, n)
         };
 
-        let apply_medium_pass = |m: &mut crate::mesh::Mesh,
-                                 weld_tol: f32,
-                                 min_island: usize|
-         -> (usize, usize, usize, usize, usize, usize, usize, usize) {
-            let (w, deg, dup, int, h, n) = apply_light_pass(m, weld_tol);
-            let islands = prune_orphan_islands(m, min_island);
-            if islands > 0 {
-                compact_vertices(m);
-            }
-            let seams = split_tangent_seams(m);
-            let decoupled = decouple_non_manifold_edges(m);
-            if seams > 0 || decoupled > 0 {
-                compact_vertices(m);
-            }
-            let h_extra = cap_boundary_holes_advanced(m, 0);
-            if h_extra > 0 {
-                compact_vertices(m);
-            }
-            let n_extra = if islands > 0 || seams > 0 || decoupled > 0 || h_extra > 0 {
-                unify_normals(m)
-            } else {
-                0
-            };
-            (
-                w,
-                deg,
-                dup,
-                int,
-                h + h_extra,
-                islands,
-                seams + decoupled,
-                n + n_extra,
-            )
-        };
-
-        let apply_extra_pass = |m: &mut crate::mesh::Mesh,
-                                weld_tol: f32,
-                                min_island: usize|
-         -> (usize, usize, usize, usize, usize, usize, usize, usize) {
-            let (w, deg, dup, int, h, isl, s, n) = apply_medium_pass(m, weld_tol, min_island);
-            let stitched = stitch_boundary_gaps(m, 0.05);
-            let w_extra = if stitched > 0 {
-                compact_vertices(m);
-                weld_vertices(m, weld_tol)
-            } else {
-                0
-            };
-            let pruned = prune_open_surface_shells(m, 0.001);
-            if pruned > 0 {
-                compact_vertices(m);
-            }
-            let h_extra = if stitched > 0 || pruned > 0 {
-                cap_boundary_holes_advanced(m, 0)
-            } else {
-                0
-            };
-            let decoupled = if stitched > 0 || h_extra > 0 {
-                let d = decouple_non_manifold_edges(m);
-                if d > 0 {
+        let apply_medium_pass =
+            |m: &mut crate::mesh::Mesh,
+             weld_tol: f32,
+             min_island: usize|
+             -> (usize, usize, usize, usize, usize, usize, usize, usize) {
+                let (w, deg, dup, int, h, n) = apply_light_pass(m, weld_tol);
+                let islands = prune_orphan_islands(m, min_island);
+                if islands > 0 {
                     compact_vertices(m);
                 }
-                d
-            } else {
-                0
+                let seams = split_tangent_seams(m);
+                let decoupled = decouple_non_manifold_edges(m);
+                if seams > 0 || decoupled > 0 {
+                    compact_vertices(m);
+                }
+                let h_extra = cap_boundary_holes_advanced(m, 0);
+                if h_extra > 0 {
+                    compact_vertices(m);
+                }
+                let n_extra = if islands > 0 || seams > 0 || decoupled > 0 || h_extra > 0 {
+                    unify_normals(m)
+                } else {
+                    0
+                };
+                (
+                    w,
+                    deg,
+                    dup,
+                    int,
+                    h + h_extra,
+                    islands,
+                    seams + decoupled,
+                    n + n_extra,
+                )
             };
-            let n_extra = if stitched > 0 || pruned > 0 || h_extra > 0 || decoupled > 0 {
-                compact_vertices(m);
-                unify_normals(m)
-            } else {
-                0
+
+        let apply_extra_pass =
+            |m: &mut crate::mesh::Mesh,
+             weld_tol: f32,
+             min_island: usize|
+             -> (usize, usize, usize, usize, usize, usize, usize, usize) {
+                let (w, deg, dup, int, h, isl, s, n) = apply_medium_pass(m, weld_tol, min_island);
+                let stitched = stitch_boundary_gaps(m, 0.05);
+                let w_extra = if stitched > 0 {
+                    compact_vertices(m);
+                    weld_vertices(m, weld_tol)
+                } else {
+                    0
+                };
+                let pruned = prune_open_surface_shells(m, 0.001);
+                if pruned > 0 {
+                    compact_vertices(m);
+                }
+                let h_extra = if stitched > 0 || pruned > 0 {
+                    cap_boundary_holes_advanced(m, 0)
+                } else {
+                    0
+                };
+                let decoupled = if stitched > 0 || h_extra > 0 {
+                    let d = decouple_non_manifold_edges(m);
+                    if d > 0 {
+                        compact_vertices(m);
+                    }
+                    d
+                } else {
+                    0
+                };
+                let n_extra = if stitched > 0 || pruned > 0 || h_extra > 0 || decoupled > 0 {
+                    compact_vertices(m);
+                    unify_normals(m)
+                } else {
+                    0
+                };
+                (
+                    w + w_extra,
+                    deg,
+                    dup,
+                    int,
+                    h + h_extra + (stitched / 2),
+                    isl + pruned,
+                    s + decoupled,
+                    n + n_extra,
+                )
             };
-            (
-                w + w_extra,
-                deg,
-                dup,
-                int,
-                h + h_extra + (stitched / 2),
-                isl + pruned,
-                s + decoupled,
-                n + n_extra,
-            )
-        };
 
         // Step 1: Minimal topology prep (welding and degenerate face removal)
         if self.level != RepairLevel::None {
@@ -777,8 +782,7 @@ mod tests {
 
     #[test]
     fn test_repair_pipeline_planar_simplification_builder() {
-        let pipeline = RepairPipeline::new(RepairLevel::Max)
-            .with_planar_simplification(true, 1.5);
+        let pipeline = RepairPipeline::new(RepairLevel::Max).with_planar_simplification(true, 1.5);
         assert_eq!(pipeline.planar_simplification, Some(1.5));
 
         let pipeline_disabled = pipeline.with_planar_simplification(false, 0.5);
@@ -810,8 +814,7 @@ mod tests {
         assert_eq!(mesh.triangle_count(), 648);
         assert_eq!(mesh.vertex_count(), 19 * 19);
 
-        let pipeline = RepairPipeline::new(RepairLevel::Max)
-            .with_planar_simplification(true, 0.5);
+        let pipeline = RepairPipeline::new(RepairLevel::Max).with_planar_simplification(true, 0.5);
         let report = pipeline.apply(&mut mesh);
 
         // 72 boundary vertices -> 70 triangles. 648 - 70 = 578 triangles removed.
@@ -825,7 +828,10 @@ mod tests {
     fn test_repair_level_parsing() {
         assert_eq!("none".parse::<RepairLevel>().unwrap(), RepairLevel::None);
         assert_eq!("light".parse::<RepairLevel>().unwrap(), RepairLevel::Light);
-        assert_eq!("medium".parse::<RepairLevel>().unwrap(), RepairLevel::Medium);
+        assert_eq!(
+            "medium".parse::<RepairLevel>().unwrap(),
+            RepairLevel::Medium
+        );
         assert_eq!("med".parse::<RepairLevel>().unwrap(), RepairLevel::Medium);
         assert_eq!("max".parse::<RepairLevel>().unwrap(), RepairLevel::Max);
         assert_eq!("full".parse::<RepairLevel>().unwrap(), RepairLevel::Max);
@@ -861,7 +867,7 @@ mod tests {
 
         add_box(&mut mesh, 0.0, 0.0, 0.0);
         add_box(&mut mesh, 10.0, 10.0, 0.0); // touching along edge
-        // Stray floating triangle
+                                             // Stray floating triangle
         let s0 = mesh.add_vertex(50.0, 50.0, 50.0);
         let s1 = mesh.add_vertex(60.0, 50.0, 50.0);
         let s2 = mesh.add_vertex(50.0, 60.0, 50.0);
@@ -1209,4 +1215,3 @@ mod tests {
         assert_eq!(mesh.triangle_count(), 12);
     }
 }
-

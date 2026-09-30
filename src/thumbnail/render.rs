@@ -70,13 +70,19 @@ fn encode_png(rgba_data: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
 
-    let mut writer = encoder
-        .write_header()
-        .map_err(|e| Error::Io(std::io::Error::new(std::io::ErrorKind::Other, e.to_string())))?;
+    let mut writer = encoder.write_header().map_err(|e| {
+        Error::Io(std::io::Error::new(
+            std::io::ErrorKind::Other,
+            e.to_string(),
+        ))
+    })?;
 
-    writer
-        .write_image_data(rgba_data)
-        .map_err(|e| Error::Io(std::io::Error::new(std::io::ErrorKind::Other, e.to_string())))?;
+    writer.write_image_data(rgba_data).map_err(|e| {
+        Error::Io(std::io::Error::new(
+            std::io::ErrorKind::Other,
+            e.to_string(),
+        ))
+    })?;
 
     drop(writer);
 
@@ -137,7 +143,8 @@ mod tests {
     fn test_empty_mesh_thumbnail() {
         let empty = Mesh::new();
         let options = ThumbnailOptions::default();
-        let png_bytes = generate_thumbnail(&empty, &options).expect("Empty mesh PNG generation failed");
+        let png_bytes =
+            generate_thumbnail(&empty, &options).expect("Empty mesh PNG generation failed");
         assert_eq!(&png_bytes[0..8], b"\x89PNG\r\n\x1a\n");
     }
 }

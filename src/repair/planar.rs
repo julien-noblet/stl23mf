@@ -1,6 +1,6 @@
-use std::collections::{HashMap, HashSet, VecDeque};
 use crate::mesh::{Mesh, Triangle};
 use crate::repair::welding::compact_vertices;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// Calculates the normalized unit normal of a triangle.
 /// Returns None if the triangle is degenerate (area ~ 0).
@@ -28,9 +28,15 @@ fn triangle_normal(mesh: &Mesh, tri: &Triangle) -> Option<[f32; 3]> {
 
 /// Computes the 3D area of a triangle.
 fn triangle_area(mesh: &Mesh, tri: &Triangle) -> f64 {
-    let Some(p1) = mesh.vertices.get(tri.v1 as usize) else { return 0.0 };
-    let Some(p2) = mesh.vertices.get(tri.v2 as usize) else { return 0.0 };
-    let Some(p3) = mesh.vertices.get(tri.v3 as usize) else { return 0.0 };
+    let Some(p1) = mesh.vertices.get(tri.v1 as usize) else {
+        return 0.0;
+    };
+    let Some(p2) = mesh.vertices.get(tri.v2 as usize) else {
+        return 0.0;
+    };
+    let Some(p3) = mesh.vertices.get(tri.v3 as usize) else {
+        return 0.0;
+    };
 
     let e1 = [
         (p2.x - p1.x) as f64,
@@ -68,7 +74,8 @@ pub fn cluster_coplanar_faces(mesh: &Mesh, angle_tolerance_deg: f32) -> Vec<Vec<
 
     // Map each undirected edge (min_v, max_v) to incident faces and forward flag
     type Edge = (u32, u32);
-    let mut edge_to_faces: HashMap<Edge, Vec<(usize, bool)>> = HashMap::with_capacity(num_triangles * 3 / 2);
+    let mut edge_to_faces: HashMap<Edge, Vec<(usize, bool)>> =
+        HashMap::with_capacity(num_triangles * 3 / 2);
 
     for (t_idx, tri) in mesh.triangles.iter().enumerate() {
         let edges = [(tri.v1, tri.v2), (tri.v2, tri.v3), (tri.v3, tri.v1)];
@@ -212,7 +219,8 @@ fn ear_clip_polygon_2d(poly2d: &[[f64; 2]]) -> Option<Vec<(usize, usize, usize)>
             let mut point_inside = false;
             for &other in &active {
                 if other != prev && other != curr && other != next {
-                    if point_in_triangle_2d(poly2d[other], poly2d[prev], poly2d[curr], poly2d[next]) {
+                    if point_in_triangle_2d(poly2d[other], poly2d[prev], poly2d[curr], poly2d[next])
+                    {
                         point_inside = true;
                         break;
                     }
@@ -402,14 +410,18 @@ pub fn simplify_planar_mesh(mesh: &mut Mesh, angle_tolerance_deg: f32) -> usize 
 
         let candidate_triangles: Vec<Triangle> = clipped_indices
             .into_iter()
-            .map(|(i1, i2, i3)| {
-                Triangle::new(loop_verts[i1], loop_verts[i2], loop_verts[i3])
-            })
+            .map(|(i1, i2, i3)| Triangle::new(loop_verts[i1], loop_verts[i2], loop_verts[i3]))
             .collect();
 
         // 6. Verification: Check that new triangles have matching normals and preserve total area
-        let original_area: f64 = cluster.iter().map(|&f| triangle_area(mesh, &mesh.triangles[f])).sum();
-        let new_area: f64 = candidate_triangles.iter().map(|t| triangle_area(mesh, t)).sum();
+        let original_area: f64 = cluster
+            .iter()
+            .map(|&f| triangle_area(mesh, &mesh.triangles[f]))
+            .sum();
+        let new_area: f64 = candidate_triangles
+            .iter()
+            .map(|t| triangle_area(mesh, t))
+            .sum();
 
         let area_diff = (new_area - original_area).abs();
         let max_area = original_area.max(new_area);
@@ -448,7 +460,8 @@ pub fn simplify_planar_mesh(mesh: &mut Mesh, angle_tolerance_deg: f32) -> usize 
     }
 
     let initial_count = mesh.triangles.len();
-    let mut kept_triangles = Vec::with_capacity(initial_count - faces_to_remove.len() + replacement_triangles.len());
+    let mut kept_triangles =
+        Vec::with_capacity(initial_count - faces_to_remove.len() + replacement_triangles.len());
 
     for (idx, tri) in mesh.triangles.iter().enumerate() {
         if !faces_to_remove.contains(&idx) {
@@ -607,7 +620,9 @@ mod tests {
         assert_eq!(mesh.triangle_count(), 7);
 
         // Center vertex (1.0, 1.0, 2.0) was removed
-        assert!(!mesh.vertices.iter().any(|v| (v.x - 1.0).abs() < 1e-4 && (v.y - 1.0).abs() < 1e-4 && (v.z - 2.0).abs() < 1e-4));
+        assert!(!mesh.vertices.iter().any(|v| (v.x - 1.0).abs() < 1e-4
+            && (v.y - 1.0).abs() < 1e-4
+            && (v.z - 2.0).abs() < 1e-4));
     }
 
     #[test]
@@ -649,4 +664,3 @@ mod tests {
         }
     }
 }
-

@@ -25,13 +25,23 @@ pub fn voxel_remesh(mesh: &mut Mesh, target_resolution: usize) -> usize {
     };
 
     let diag = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
+    if !diag[0].is_finite() || !diag[1].is_finite() || !diag[2].is_finite() {
+        return 0;
+    }
+
+    let min_dim = diag[0].min(diag[1]).min(diag[2]);
     let max_extent = diag[0].max(diag[1]).max(diag[2]);
-    if max_extent <= 1e-6 {
+    // Volumetric 3D reconstruction is physically impossible for a flat 2D sheet (zero thickness)
+    // or degenerate zero-volume geometry. Safely bypass to allow clean rollback.
+    if max_extent <= 1e-6 || min_dim <= 1e-6 {
         return 0;
     }
 
     let res = target_resolution.clamp(32, 256);
     let voxel_size = max_extent / (res as f32);
+    if voxel_size <= 1e-6 || !voxel_size.is_finite() {
+        return 0;
+    }
     let inv_voxel = 1.0 / voxel_size;
 
     // Padding of 3 voxels around the bounding box to guarantee outer boundary is completely exterior
@@ -45,11 +55,13 @@ pub fn voxel_remesh(mesh: &mut Mesh, target_resolution: usize) -> usize {
     let ny = ((diag[1] * inv_voxel).ceil() as usize) + 7;
     let nz = ((diag[2] * inv_voxel).ceil() as usize) + 7;
 
-    let grid_idx = |x: usize, y: usize, z: usize| -> usize {
-        x + y * nx + z * nx * ny
-    };
+    let grid_idx = |x: usize, y: usize, z: usize| -> usize { x + y * nx + z * nx * ny };
 
-    let total_grid_points = nx * ny * nz;
+    // Guard against excessive allocation or overflow (cap at 32 million voxels = 128MB)
+    let total_grid_points = match nx.checked_mul(ny).and_then(|p| p.checked_mul(nz)) {
+        Some(pts) if pts <= 32_000_000 => pts,
+        _ => return 0,
+    };
     let mut grid = vec![f32::INFINITY; total_grid_points];
 
     // Direct narrow-band rasterization: for each triangle, compute signed distance
@@ -58,6 +70,12 @@ pub fn voxel_remesh(mesh: &mut Mesh, target_resolution: usize) -> usize {
     let band_limit_sq = band_limit * band_limit;
 
     for t in &mesh.triangles {
+        if (t.v1 as usize) >= mesh.vertices.len()
+            || (t.v2 as usize) >= mesh.vertices.len()
+            || (t.v3 as usize) >= mesh.vertices.len()
+        {
+            continue;
+        }
         let v1 = mesh.vertices[t.v1 as usize];
         let v2 = mesh.vertices[t.v2 as usize];
         let v3 = mesh.vertices[t.v3 as usize];
@@ -111,7 +129,11 @@ pub fn voxel_remesh(mesh: &mut Mesh, target_resolution: usize) -> usize {
                                 + normal[1] * (p[1] - p1[1])
                                 + normal[2] * (p[2] - p1[2]);
                             let sign = if dot < 0.0 { -1.0 } else { 1.0 };
-                            grid[idx] = if d == 0.0 { 1e-5 * voxel_size } else { d * sign };
+                            grid[idx] = if d == 0.0 {
+                                1e-5 * voxel_size
+                            } else {
+                                d * sign
+                            };
                         }
                     }
                 }
@@ -216,14 +238,46 @@ pub fn voxel_remesh(mesh: &mut Mesh, target_resolution: usize) -> usize {
                 }
 
                 let c_coords = [
-                    [origin[0] + (x as f32) * voxel_size, origin[1] + (y as f32) * voxel_size, origin[2] + (z as f32) * voxel_size],
-                    [origin[0] + ((x + 1) as f32) * voxel_size, origin[1] + (y as f32) * voxel_size, origin[2] + (z as f32) * voxel_size],
-                    [origin[0] + ((x + 1) as f32) * voxel_size, origin[1] + ((y + 1) as f32) * voxel_size, origin[2] + (z as f32) * voxel_size],
-                    [origin[0] + (x as f32) * voxel_size, origin[1] + ((y + 1) as f32) * voxel_size, origin[2] + (z as f32) * voxel_size],
-                    [origin[0] + (x as f32) * voxel_size, origin[1] + (y as f32) * voxel_size, origin[2] + ((z + 1) as f32) * voxel_size],
-                    [origin[0] + ((x + 1) as f32) * voxel_size, origin[1] + (y as f32) * voxel_size, origin[2] + ((z + 1) as f32) * voxel_size],
-                    [origin[0] + ((x + 1) as f32) * voxel_size, origin[1] + ((y + 1) as f32) * voxel_size, origin[2] + ((z + 1) as f32) * voxel_size],
-                    [origin[0] + (x as f32) * voxel_size, origin[1] + ((y + 1) as f32) * voxel_size, origin[2] + ((z + 1) as f32) * voxel_size],
+                    [
+                        origin[0] + (x as f32) * voxel_size,
+                        origin[1] + (y as f32) * voxel_size,
+                        origin[2] + (z as f32) * voxel_size,
+                    ],
+                    [
+                        origin[0] + ((x + 1) as f32) * voxel_size,
+                        origin[1] + (y as f32) * voxel_size,
+                        origin[2] + (z as f32) * voxel_size,
+                    ],
+                    [
+                        origin[0] + ((x + 1) as f32) * voxel_size,
+                        origin[1] + ((y + 1) as f32) * voxel_size,
+                        origin[2] + (z as f32) * voxel_size,
+                    ],
+                    [
+                        origin[0] + (x as f32) * voxel_size,
+                        origin[1] + ((y + 1) as f32) * voxel_size,
+                        origin[2] + (z as f32) * voxel_size,
+                    ],
+                    [
+                        origin[0] + (x as f32) * voxel_size,
+                        origin[1] + (y as f32) * voxel_size,
+                        origin[2] + ((z + 1) as f32) * voxel_size,
+                    ],
+                    [
+                        origin[0] + ((x + 1) as f32) * voxel_size,
+                        origin[1] + (y as f32) * voxel_size,
+                        origin[2] + ((z + 1) as f32) * voxel_size,
+                    ],
+                    [
+                        origin[0] + ((x + 1) as f32) * voxel_size,
+                        origin[1] + ((y + 1) as f32) * voxel_size,
+                        origin[2] + ((z + 1) as f32) * voxel_size,
+                    ],
+                    [
+                        origin[0] + (x as f32) * voxel_size,
+                        origin[1] + ((y + 1) as f32) * voxel_size,
+                        origin[2] + ((z + 1) as f32) * voxel_size,
+                    ],
                 ];
 
                 let edge_flags = mc_tables::EDGE_TABLE[cube_index];
@@ -232,23 +286,29 @@ pub fn voxel_remesh(mesh: &mut Mesh, target_resolution: usize) -> usize {
                 for edge in 0..12 {
                     if (edge_flags & (1 << edge)) != 0 {
                         let (axis, ex, ey, ez, v_start, v_end) = match edge {
-                            0  => (0, x,     y,     z,     0, 1),
-                            1  => (1, x + 1, y,     z,     1, 2),
-                            2  => (0, x,     y + 1, z,     3, 2),
-                            3  => (1, x,     y,     z,     0, 3),
-                            4  => (0, x,     y,     z + 1, 4, 5),
-                            5  => (1, x + 1, y,     z + 1, 5, 6),
-                            6  => (0, x,     y + 1, z + 1, 7, 6),
-                            7  => (1, x,     y,     z + 1, 4, 7),
-                            8  => (2, x,     y,     z,     0, 4),
-                            9  => (2, x + 1, y,     z,     1, 5),
-                            10 => (2, x + 1, y + 1, z,     2, 6),
-                            11 => (2, x,     y + 1, z,     3, 7),
+                            0 => (0, x, y, z, 0, 1),
+                            1 => (1, x + 1, y, z, 1, 2),
+                            2 => (0, x, y + 1, z, 3, 2),
+                            3 => (1, x, y, z, 0, 3),
+                            4 => (0, x, y, z + 1, 4, 5),
+                            5 => (1, x + 1, y, z + 1, 5, 6),
+                            6 => (0, x, y + 1, z + 1, 7, 6),
+                            7 => (1, x, y, z + 1, 4, 7),
+                            8 => (2, x, y, z, 0, 4),
+                            9 => (2, x + 1, y, z, 1, 5),
+                            10 => (2, x + 1, y + 1, z, 2, 6),
+                            11 => (2, x, y + 1, z, 3, 7),
                             _ => unreachable!(),
                         };
                         let edge_key = ((axis as u64) << 32) | (grid_idx(ex, ey, ez) as u64);
                         let v_idx = *edge_vertex_map.entry(edge_key).or_insert_with(|| {
-                            let p = interpolate_vertex(c_coords[v_start], c_coords[v_end], vals[v_start], vals[v_end], iso);
+                            let p = interpolate_vertex(
+                                c_coords[v_start],
+                                c_coords[v_end],
+                                vals[v_start],
+                                vals[v_end],
+                                iso,
+                            );
                             new_mesh.add_vertex(p[0], p[1], p[2])
                         });
                         vert_list[edge] = v_idx;
@@ -350,7 +410,11 @@ fn point_triangle_dist_sq(p: [f32; 3], a: [f32; 3], b: [f32; 3], c: [f32; 3]) ->
     let denom = 1.0 / (va + vb + vc);
     let v = vb * denom;
     let w = vc * denom;
-    let proj = [a[0] + ab[0] * v + ac[0] * w, a[1] + ab[1] * v + ac[1] * w, a[2] + ab[2] * v + ac[2] * w];
+    let proj = [
+        a[0] + ab[0] * v + ac[0] * w,
+        a[1] + ab[1] * v + ac[1] * w,
+        a[2] + ab[2] * v + ac[2] * w,
+    ];
     let d = [p[0] - proj[0], p[1] - proj[1], p[2] - proj[2]];
     d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
 }
@@ -397,5 +461,20 @@ mod tests {
         assert_eq!(final_health.non_manifold_edges, 0);
         assert!(final_health.is_watertight);
     }
-}
 
+    #[test]
+    fn test_voxel_remesh_flat_plane_safely_bypassed() {
+        let mut mesh = Mesh::new();
+        // A perfectly flat 2D plane (Z = 0 everywhere)
+        let v0 = mesh.add_vertex(0.0, 0.0, 0.0);
+        let v1 = mesh.add_vertex(10.0, 0.0, 0.0);
+        let v2 = mesh.add_vertex(10.0, 10.0, 0.0);
+        mesh.add_triangle(v0, v1, v2);
+
+        let count = voxel_remesh(&mut mesh, 32);
+        assert_eq!(
+            count, 0,
+            "Flat 2D plane should safely return 0 without panicking or allocating large grid"
+        );
+    }
+}

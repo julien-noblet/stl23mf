@@ -184,8 +184,15 @@ fn test_candidate_tracking_strictly_better_comparison() {
     let health2 = health1.clone();
 
     // With identical health, lower tier rank should NOT be replaced by higher tier rank
-    assert!(!health2.is_strictly_better(&health1, RepairLevel::Extra.rank(), RepairLevel::Max.rank()));
+    assert!(!health2.is_strictly_better(
+        &health1,
+        RepairLevel::Extra.rank(),
+        RepairLevel::Max.rank()
+    ));
     // Lower tier rank IS strictly better than higher tier rank when scores tie
-    assert!(health1.is_strictly_better(&health2, RepairLevel::Max.rank(), RepairLevel::Extra.rank()));
+    assert!(health1.is_strictly_better(
+        &health2,
+        RepairLevel::Max.rank(),
+        RepairLevel::Extra.rank()
+    ));
 }
-

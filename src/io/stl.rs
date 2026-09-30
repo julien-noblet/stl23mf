@@ -38,23 +38,52 @@ fn is_ascii<R: Read + Seek>(reader: &mut R) -> Result<bool> {
 
     let mut header = [0u8; 84];
     reader.read_exact(&mut header)?;
-    reader.seek(std::io::SeekFrom::Start(0))?;
 
-    let starts_with_solid = header.starts_with(b"solid") || header.starts_with(b"SOLID");
+    // Check if the 80-byte header starts with "solid" (case-insensitive, ignoring leading whitespace)
+    let header_text = &header[0..80];
+    let trimmed_header: Vec<u8> = header_text
+        .iter()
+        .skip_while(|&&b| b.is_ascii_whitespace())
+        .copied()
+        .collect();
+    let starts_with_solid =
+        trimmed_header.len() >= 5 && trimmed_header[..5].eq_ignore_ascii_case(b"solid");
+
     if !starts_with_solid {
+        reader.seek(std::io::SeekFrom::Start(0))?;
         return Ok(false);
     }
 
-    // It starts with "solid". Disambiguate:
-    // If the file length matches exactly 84 + 50 * N, it is likely binary.
+    // It starts with "solid". Disambiguate between binary STL with "solid" header vs genuine ASCII STL.
     let num_triangles = u32::from_le_bytes([header[80], header[81], header[82], header[83]]) as u64;
     let expected_len = 84 + 50 * num_triangles;
 
     if file_len == expected_len {
-        Ok(false)
-    } else {
-        Ok(true)
+        reader.seek(std::io::SeekFrom::Start(0))?;
+        return Ok(false);
     }
+
+    // Inspect sample after 84-byte header: ASCII STL never contains null bytes
+    let sample_len = ((file_len - 84).min(1024)) as usize;
+    let mut sample = vec![0u8; sample_len];
+    reader.read_exact(&mut sample)?;
+    reader.seek(std::io::SeekFrom::Start(0))?;
+
+    if sample.contains(&0u8) {
+        return Ok(false);
+    }
+
+    // If file has enough bytes for declared binary triangles and contains non-ASCII control bytes, it is binary
+    if file_len >= expected_len && num_triangles > 0 {
+        let has_control_chars = sample
+            .iter()
+            .any(|&b| (b < 0x09) || (b > 0x0d && b < 0x20) || b > 0x7e);
+        if has_control_chars {
+            return Ok(false);
+        }
+    }
+
+    Ok(true)
 }
 
 pub fn read_binary_stl<R: Read + Seek>(reader: &mut R) -> Result<Mesh> {
@@ -92,7 +121,7 @@ pub fn read_binary_stl<R: Read + Seek>(reader: &mut R) -> Result<Mesh> {
     const CHUNK_SIZE_FACETS: usize = 4096;
     let chunk_size_bytes = CHUNK_SIZE_FACETS * 50;
 
-    let chunks: Vec<(Vec<Vertex>, Vec<Triangle>)> = data
+    let chunks: Result<Vec<(Vec<Vertex>, Vec<Triangle>)>> = data
         .par_chunks(chunk_size_bytes)
         .enumerate()
         .map(|(chunk_idx, chunk_bytes)| {
@@ -118,6 +147,22 @@ pub fn read_binary_stl<R: Read + Seek>(reader: &mut R) -> Result<Mesh> {
                 let v3y = f32::from_le_bytes(facet_bytes[40..44].try_into().unwrap());
                 let v3z = f32::from_le_bytes(facet_bytes[44..48].try_into().unwrap());
 
+                if !v1x.is_finite()
+                    || !v1y.is_finite()
+                    || !v1z.is_finite()
+                    || !v2x.is_finite()
+                    || !v2y.is_finite()
+                    || !v2z.is_finite()
+                    || !v3x.is_finite()
+                    || !v3y.is_finite()
+                    || !v3z.is_finite()
+                {
+                    return Err(Error::Stl(
+                        "Binary STL contains non-finite vertex coordinates (NaN or Infinity)"
+                            .to_string(),
+                    ));
+                }
+
                 let v_idx = base_vertex_idx + (t_local as u32) * 3;
                 local_vertices.push(Vertex::new(v1x, v1y, v1z));
                 local_vertices.push(Vertex::new(v2x, v2y, v2z));
@@ -126,9 +171,11 @@ pub fn read_binary_stl<R: Read + Seek>(reader: &mut R) -> Result<Mesh> {
                 local_triangles.push(Triangle::new(v_idx, v_idx + 1, v_idx + 2));
             }
 
-            (local_vertices, local_triangles)
+            Ok((local_vertices, local_triangles))
         })
         .collect();
+
+    let chunks = chunks?;
 
     let mut mesh = Mesh::new();
     mesh.vertices.reserve((triangle_count as usize) * 3);
@@ -152,33 +199,65 @@ pub fn read_ascii_stl<R: Read + Seek>(reader: &mut R) -> Result<Mesh> {
     for line_res in buf_reader.lines() {
         let line = line_res?;
         let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
 
-        if trimmed.starts_with("vertex") {
-            let parts: Vec<&str> = trimmed.split_whitespace().collect();
-            if parts.len() >= 4 {
-                let x: f32 = parts[1].parse().map_err(|_| {
-                    Error::Stl(format!(
-                        "Invalid x coordinate in vertex line: '{}'",
-                        trimmed
-                    ))
-                })?;
-                let y: f32 = parts[2].parse().map_err(|_| {
-                    Error::Stl(format!(
-                        "Invalid y coordinate in vertex line: '{}'",
-                        trimmed
-                    ))
-                })?;
-                let z: f32 = parts[3].parse().map_err(|_| {
-                    Error::Stl(format!(
-                        "Invalid z coordinate in vertex line: '{}'",
-                        trimmed
-                    ))
-                })?;
+        let mut parts = trimmed.split_whitespace();
+        let first = match parts.next() {
+            Some(tok) => tok,
+            None => continue,
+        };
 
-                let idx = mesh.add_vertex(x, y, z);
-                current_triangle_verts.push(idx);
+        if first.eq_ignore_ascii_case("vertex") {
+            let x_str = parts.next().ok_or_else(|| {
+                Error::Stl(format!(
+                    "Missing x coordinate in vertex line: '{}'",
+                    trimmed
+                ))
+            })?;
+            let y_str = parts.next().ok_or_else(|| {
+                Error::Stl(format!(
+                    "Missing y coordinate in vertex line: '{}'",
+                    trimmed
+                ))
+            })?;
+            let z_str = parts.next().ok_or_else(|| {
+                Error::Stl(format!(
+                    "Missing z coordinate in vertex line: '{}'",
+                    trimmed
+                ))
+            })?;
+
+            let x: f32 = x_str.parse().map_err(|_| {
+                Error::Stl(format!(
+                    "Invalid x coordinate in vertex line: '{}'",
+                    trimmed
+                ))
+            })?;
+            let y: f32 = y_str.parse().map_err(|_| {
+                Error::Stl(format!(
+                    "Invalid y coordinate in vertex line: '{}'",
+                    trimmed
+                ))
+            })?;
+            let z: f32 = z_str.parse().map_err(|_| {
+                Error::Stl(format!(
+                    "Invalid z coordinate in vertex line: '{}'",
+                    trimmed
+                ))
+            })?;
+
+            if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+                return Err(Error::Stl(format!(
+                    "Non-finite vertex coordinates in vertex line: '{}'",
+                    trimmed
+                )));
             }
-        } else if trimmed.starts_with("endfacet") {
+
+            let idx = mesh.add_vertex(x, y, z);
+            current_triangle_verts.push(idx);
+        } else if first.eq_ignore_ascii_case("endfacet") {
             if current_triangle_verts.len() == 3 {
                 mesh.add_triangle(
                     current_triangle_verts[0],
@@ -322,8 +401,55 @@ endsolid test_mesh
 
             let base = i as f32;
             assert_eq!(mesh.vertices[t.v1 as usize], Vertex::new(base, 0.0, 0.0));
-            assert_eq!(mesh.vertices[t.v2 as usize], Vertex::new(base + 1.0, 0.0, 0.0));
+            assert_eq!(
+                mesh.vertices[t.v2 as usize],
+                Vertex::new(base + 1.0, 0.0, 0.0)
+            );
             assert_eq!(mesh.vertices[t.v3 as usize], Vertex::new(base, 1.0, 0.0));
         }
+    }
+
+    #[test]
+    fn test_ascii_stl_case_insensitivity_and_crlf() {
+        let mixed_ascii = "SOLID Uppercase_Mesh\r\nFACET NORMAL 0.0 0.0 1.0\r\n  OUTER LOOP\r\n    VERTEX 1.0e-01 2.0E+01 3.5\r\n    Vertex 4.0 5.0 6.0\r\n    vertex 7.0 8.0 9.0\r\n  ENDLOOP\r\nENDFACET\r\nENDSOLID\r\n";
+        let mesh = read_stl_from_bytes(mixed_ascii.as_bytes())
+            .expect("Should parse uppercase ASCII STL with CRLF");
+        assert_eq!(mesh.triangle_count(), 1);
+        assert_eq!(mesh.vertex_count(), 3);
+        assert_eq!(mesh.vertices[0], Vertex::new(0.1, 20.0, 3.5));
+    }
+
+    #[test]
+    fn test_autodetect_binary_with_solid_header_and_trailing_padding() {
+        let tri = ([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        let mut bin_data = create_synthetic_binary_stl(&[tri]);
+        // Overwrite header to start with "solid MyPartName"
+        let solid_prefix = b"solid MyPartName from CAD";
+        bin_data[..solid_prefix.len()].copy_from_slice(solid_prefix);
+        // Append 16 bytes of trailing metadata/padding
+        bin_data.extend_from_slice(&[0xaa; 16]);
+
+        let mesh = read_stl_from_bytes(&bin_data)
+            .expect("Should autodetect binary STL despite 'solid' header and padding");
+        assert_eq!(mesh.triangle_count(), 1);
+    }
+
+    #[test]
+    fn test_binary_stl_non_finite_coordinate_rejected() {
+        let tri = ([f32::NAN, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        let bin_data = create_synthetic_binary_stl(&[tri]);
+        let res = read_stl_from_bytes(&bin_data);
+        assert!(res.is_err());
+        let err_msg = format!("{}", res.unwrap_err());
+        assert!(err_msg.contains("non-finite"));
+    }
+
+    #[test]
+    fn test_ascii_stl_non_finite_coordinate_rejected() {
+        let nan_ascii = "solid test\nfacet normal 0 0 1\nouter loop\nvertex NaN 0.0 0.0\nvertex 1.0 0.0 0.0\nvertex 0.0 1.0 0.0\nendloop\nendfacet\nendsolid\n";
+        let res = read_stl_from_bytes(nan_ascii.as_bytes());
+        assert!(res.is_err());
+        let err_msg = format!("{}", res.unwrap_err());
+        assert!(err_msg.contains("Non-finite"));
     }
 }

@@ -1,5 +1,5 @@
-use std::collections::{HashMap, VecDeque};
 use crate::mesh::Mesh;
+use std::collections::{HashMap, VecDeque};
 
 /// Detailed topological health metrics of a mesh.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,7 +184,10 @@ impl MeshHealth {
             let dx = max[0] - min[0];
             let dy = max[1] - min[1];
             let dz = max[2] - min[2];
-            lines.push(format!("Bounding Box    : [{:.2} x {:.2} x {:.2}]", dx, dy, dz));
+            lines.push(format!(
+                "Bounding Box    : [{:.2} x {:.2} x {:.2}]",
+                dx, dy, dz
+            ));
         }
         lines.push("==========================================".to_string());
         lines.join("\n")
@@ -400,6 +403,8 @@ mod tests {
         assert_eq!(health.open_edges, 6);
         assert!(health.summary_line().contains("Non-manifold"));
         assert!(health.defect_description().contains("6 open edge(s)"));
-        assert!(health.defect_description().contains("1 non-manifold edge(s)"));
+        assert!(health
+            .defect_description()
+            .contains("1 non-manifold edge(s)"));
     }
 }

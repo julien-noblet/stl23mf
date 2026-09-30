@@ -142,7 +142,10 @@ pub fn decompose_boundary_loops(mut outgoing: HashMap<u32, Vec<u32>>) -> Vec<Vec
     start_vertices.sort_unstable();
 
     for start in start_vertices {
-        while outgoing.get(&start).map_or(false, |targets| !targets.is_empty()) {
+        while outgoing
+            .get(&start)
+            .map_or(false, |targets| !targets.is_empty())
+        {
             let mut path: Vec<u32> = Vec::new();
             let mut pos_in_path: HashMap<u32, usize> = HashMap::new();
 
@@ -194,6 +197,14 @@ pub fn triangulate_ear_clipping(
     if n < 3 {
         return Vec::new();
     }
+
+    // Bounds check to prevent out-of-bounds panics on corrupt loops
+    for &idx in loop_verts {
+        if (idx as usize) >= vertices.len() {
+            return Vec::new();
+        }
+    }
+
     if n == 3 {
         return vec![crate::mesh::Triangle::new(
             loop_verts[0],
@@ -272,6 +283,11 @@ pub fn triangulate_ear_clipping(
         area += poly2d[i][0] * poly2d[j][1] - poly2d[j][0] * poly2d[i][1];
     }
 
+    // If polygon is degenerate or collinear, abort cleanly
+    if area.abs() <= 1e-12 {
+        return Vec::new();
+    }
+
     let is_ccw = area >= 0.0;
     let mut active: Vec<usize> = if is_ccw {
         (0..n).collect()
@@ -293,7 +309,7 @@ pub fn triangulate_ear_clipping(
 
     let mut result_indices = Vec::with_capacity(n - 2);
     let mut iterations = 0;
-    let max_iter = n * n + 10;
+    let max_iter = n * 4 + 10;
 
     while active.len() > 3 && iterations < max_iter {
         iterations += 1;
@@ -333,6 +349,11 @@ pub fn triangulate_ear_clipping(
         }
     }
 
+    if active.len() > 3 {
+        // Failed to reduce loop within iteration budget
+        return Vec::new();
+    }
+
     if active.len() == 3 {
         result_indices.push((active[0], active[1], active[2]));
     }
@@ -356,7 +377,9 @@ pub fn triangulate_ear_clipping(
         let v1 = loop_verts[1];
         let mut should_flip = false;
         for t in &tris {
-            if (t.v1 == v0 && t.v2 == v1) || (t.v2 == v0 && t.v3 == v1) || (t.v3 == v0 && t.v1 == v1)
+            if (t.v1 == v0 && t.v2 == v1)
+                || (t.v2 == v0 && t.v3 == v1)
+                || (t.v3 == v0 && t.v1 == v1)
             {
                 // Triangle traverses v0 -> v1 (same as boundary!), must flip to v1 -> v0
                 should_flip = true;
@@ -532,7 +555,11 @@ pub fn cap_boundary_holes_advanced(mesh: &mut Mesh, max_loop_size: usize) -> usi
         return 0;
     }
 
-    let max_size = if max_loop_size == 0 { usize::MAX } else { max_loop_size };
+    let max_size = if max_loop_size == 0 {
+        usize::MAX
+    } else {
+        max_loop_size
+    };
 
     // Step 1: Count undirected edge occurrences
     let mut edge_counts: HashMap<(u32, u32), usize> = HashMap::new();
@@ -989,9 +1016,7 @@ pub fn split_tangent_seams(mesh: &mut Mesh) -> usize {
         })
         .collect();
 
-    let dot = |n1: [f32; 3], n2: [f32; 3]| -> f32 {
-        n1[0] * n2[0] + n1[1] * n2[1] + n1[2] * n2[2]
-    };
+    let dot = |n1: [f32; 3], n2: [f32; 3]| -> f32 { n1[0] * n2[0] + n1[1] * n2[1] + n1[2] * n2[2] };
 
     // 2-manifold adjacency links between triangle slots:
     // face_nbrs[tri_idx][slot] = Option<nbr_tri_idx>
@@ -1153,7 +1178,10 @@ pub fn decouple_non_manifold_edges(mesh: &mut Mesh) -> usize {
         for &(u, v) in &directed {
             let canon = (u.min(v), u.max(v));
             let is_fwd = u < v;
-            edge_to_faces.entry(canon).or_default().push((t_idx, is_fwd));
+            edge_to_faces
+                .entry(canon)
+                .or_default()
+                .push((t_idx, is_fwd));
         }
     }
 
@@ -1190,9 +1218,7 @@ pub fn decouple_non_manifold_edges(mesh: &mut Mesh) -> usize {
         })
         .collect();
 
-    let dot = |n1: [f32; 3], n2: [f32; 3]| -> f32 {
-        n1[0] * n2[0] + n1[1] * n2[1] + n1[2] * n2[2]
-    };
+    let dot = |n1: [f32; 3], n2: [f32; 3]| -> f32 { n1[0] * n2[0] + n1[1] * n2[1] + n1[2] * n2[2] };
 
     let decoupled_count = non_manifold_edges.len();
 
@@ -1353,9 +1379,8 @@ pub fn stitch_boundary_gaps(mesh: &mut Mesh, max_gap: f32) -> usize {
                     let proj_y = p_u.y + t * dy;
                     let proj_z = p_u.z + t * dz;
 
-                    let dist_sq = (p.x - proj_x).powi(2)
-                        + (p.y - proj_y).powi(2)
-                        + (p.z - proj_z).powi(2);
+                    let dist_sq =
+                        (p.x - proj_x).powi(2) + (p.y - proj_y).powi(2) + (p.z - proj_z).powi(2);
 
                     if dist_sq <= max_gap_sq {
                         splits.insert(t_idx, (u, v, w, p_idx));
@@ -1513,12 +1538,10 @@ pub fn stitch_boundary_gaps(mesh: &mut Mesh, max_gap: f32) -> usize {
             let pu_b = mesh.vertices[u_b as usize];
             let pv_b = mesh.vertices[v_b as usize];
 
-            let d1_sq = (pu_a.x - pu_b.x).powi(2)
-                + (pu_a.y - pu_b.y).powi(2)
-                + (pu_a.z - pu_b.z).powi(2);
-            let d2_sq = (pv_a.x - pv_b.x).powi(2)
-                + (pv_a.y - pv_b.y).powi(2)
-                + (pv_a.z - pv_b.z).powi(2);
+            let d1_sq =
+                (pu_a.x - pu_b.x).powi(2) + (pu_a.y - pu_b.y).powi(2) + (pu_a.z - pu_b.z).powi(2);
+            let d2_sq =
+                (pv_a.x - pv_b.x).powi(2) + (pv_a.y - pv_b.y).powi(2) + (pv_a.z - pv_b.z).powi(2);
 
             if d1_sq <= d2_sq {
                 mesh.add_triangle(u_a, u_b, v_a);
@@ -2012,6 +2035,31 @@ mod tests {
     }
 
     #[test]
+    fn test_triangulate_ear_clipping_guards() {
+        let mut mesh = Mesh::new();
+        let v0 = mesh.add_vertex(0.0, 0.0, 0.0);
+        let v1 = mesh.add_vertex(1.0, 0.0, 0.0);
+        let v2 = mesh.add_vertex(2.0, 0.0, 0.0);
+        let v3 = mesh.add_vertex(3.0, 0.0, 0.0);
+
+        // Collinear vertices (area == 0) should return empty triangles rather than degenerate faces
+        let collinear_loop = vec![v0, v1, v2, v3];
+        let tris = triangulate_ear_clipping(&collinear_loop, &mesh.vertices);
+        assert!(
+            tris.is_empty(),
+            "Collinear loop should abort cleanly with 0 triangles"
+        );
+
+        // Loop referencing non-existent vertex index should return empty without panicking
+        let oob_loop = vec![v0, v1, 999];
+        let tris_oob = triangulate_ear_clipping(&oob_loop, &mesh.vertices);
+        assert!(
+            tris_oob.is_empty(),
+            "Out-of-bounds loop should abort cleanly without panicking"
+        );
+    }
+
+    #[test]
     fn test_decouple_degree3_t_junction() {
         let mut mesh = Mesh::new();
         // Three triangles meeting along edge (v0, v1)
@@ -2137,5 +2185,3 @@ mod tests {
         assert_eq!(single_open_mesh.triangle_count(), 1);
     }
 }
-
-

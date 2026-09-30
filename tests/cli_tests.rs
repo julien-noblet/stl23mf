@@ -401,5 +401,3 @@ fn test_cli_empty_mesh_bypasses_escalation() {
     assert!(!combined.contains("Escalating repair level"));
     assert!(combined.contains("Loaded mesh: 0 vertices, 0 triangles"));
 }
-
-

@@ -59,10 +59,7 @@ pub fn write_3mf_to_bytes(mesh: &Mesh) -> Result<Vec<u8>> {
     write_3mf_to_bytes_with_thumbnail(mesh, None)
 }
 
-pub fn write_3mf_to_bytes_with_thumbnail(
-    mesh: &Mesh,
-    thumbnail: Option<&[u8]>,
-) -> Result<Vec<u8>> {
+pub fn write_3mf_to_bytes_with_thumbnail(mesh: &Mesh, thumbnail: Option<&[u8]>) -> Result<Vec<u8>> {
     let mut cursor = Cursor::new(Vec::new());
     write_3mf_with_thumbnail(&mut cursor, mesh, thumbnail)?;
     Ok(cursor.into_inner())
@@ -120,7 +117,11 @@ fn generate_model_xml(mesh: &Mesh) -> String {
         .map(|chunk| {
             let mut buf = String::with_capacity(chunk.len() * 45);
             for v in chunk {
-                let _ = writeln!(buf, "          <vertex x=\"{}\" y=\"{}\" z=\"{}\"/>", v.x, v.y, v.z);
+                let _ = writeln!(
+                    buf,
+                    "          <vertex x=\"{}\" y=\"{}\" z=\"{}\"/>",
+                    v.x, v.y, v.z
+                );
             }
             buf
         })
@@ -132,7 +133,11 @@ fn generate_model_xml(mesh: &Mesh) -> String {
         .map(|chunk| {
             let mut buf = String::with_capacity(chunk.len() * 45);
             for t in chunk {
-                let _ = writeln!(buf, "          <triangle v1=\"{}\" v2=\"{}\" v3=\"{}\"/>", t.v1, t.v2, t.v3);
+                let _ = writeln!(
+                    buf,
+                    "          <triangle v1=\"{}\" v2=\"{}\" v3=\"{}\"/>",
+                    t.v1, t.v2, t.v3
+                );
             }
             buf
         })
@@ -226,11 +231,38 @@ pub fn read_3mf_with_thumbnail<R: Read + Seek>(reader: R) -> Result<(Mesh, Optio
     Ok((mesh, thumbnail))
 }
 
+fn normalize_zip_path(path: &str) -> String {
+    path.replace('\\', "/").trim_start_matches('/').to_string()
+}
+
+fn find_archive_entry<R: Read + Seek>(archive: &mut ZipArchive<R>, target: &str) -> Option<String> {
+    let norm_target = normalize_zip_path(target);
+    if archive.by_name(target).is_ok() {
+        return Some(target.to_string());
+    }
+    if archive.by_name(&norm_target).is_ok() {
+        return Some(norm_target);
+    }
+    for i in 0..archive.len() {
+        if let Ok(file) = archive.by_index(i) {
+            let name = file.name();
+            if normalize_zip_path(name).eq_ignore_ascii_case(&norm_target) {
+                return Some(name.to_string());
+            }
+        }
+    }
+    None
+}
+
 fn locate_model_path<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<String> {
-    let target_opt = if let Ok(mut rels_file) = archive.by_name("_rels/.rels") {
-        let mut rels_xml = String::new();
-        if rels_file.read_to_string(&mut rels_xml).is_ok() {
-            extract_model_target_from_rels(&rels_xml)
+    let target_opt = if let Some(rels_name) = find_archive_entry(archive, "_rels/.rels") {
+        if let Ok(mut rels_file) = archive.by_name(&rels_name) {
+            let mut rels_xml = String::new();
+            if rels_file.read_to_string(&mut rels_xml).is_ok() {
+                extract_model_target_from_rels(&rels_xml)
+            } else {
+                None
+            }
         } else {
             None
         }
@@ -239,21 +271,21 @@ fn locate_model_path<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<Stri
     };
 
     if let Some(target) = target_opt {
-        let clean_target = target.trim_start_matches('/').to_string();
-        if archive.by_name(&clean_target).is_ok() {
-            return Ok(clean_target);
+        if let Some(found) = find_archive_entry(archive, &target) {
+            return Ok(found);
         }
     }
 
-    if archive.by_name("3D/3dmodel.model").is_ok() {
-        return Ok("3D/3dmodel.model".to_string());
+    if let Some(found) = find_archive_entry(archive, "3D/3dmodel.model") {
+        return Ok(found);
     }
 
     for i in 0..archive.len() {
         if let Ok(file) = archive.by_index(i) {
-            let name = file.name();
-            if name.ends_with(".model") {
-                return Ok(name.to_string());
+            let name = file.name().to_string();
+            let norm = normalize_zip_path(&name);
+            if norm.ends_with(".model") {
+                return Ok(name);
             }
         }
     }
@@ -270,13 +302,14 @@ fn extract_model_target_from_rels(xml: &str) -> Option<String> {
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e))
-                if e.name().as_ref() == b"Relationship" =>
+                if e.local_name().as_ref() == b"Relationship" =>
             {
                 let mut is_model = false;
                 let mut target = None;
 
                 for attr in e.attributes().flatten() {
-                    match attr.key.as_ref() {
+                    let key = attr.key.local_name();
+                    match key.as_ref() {
                         b"Type" => {
                             let val = String::from_utf8_lossy(&attr.value);
                             if val.contains("3dmodel") {
@@ -304,10 +337,14 @@ fn extract_model_target_from_rels(xml: &str) -> Option<String> {
 }
 
 fn locate_thumbnail_path<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Option<String> {
-    let target_opt = if let Ok(mut rels_file) = archive.by_name("_rels/.rels") {
-        let mut rels_xml = String::new();
-        if rels_file.read_to_string(&mut rels_xml).is_ok() {
-            extract_thumbnail_target_from_rels(&rels_xml)
+    let target_opt = if let Some(rels_name) = find_archive_entry(archive, "_rels/.rels") {
+        if let Ok(mut rels_file) = archive.by_name(&rels_name) {
+            let mut rels_xml = String::new();
+            if rels_file.read_to_string(&mut rels_xml).is_ok() {
+                extract_thumbnail_target_from_rels(&rels_xml)
+            } else {
+                None
+            }
         } else {
             None
         }
@@ -316,26 +353,26 @@ fn locate_thumbnail_path<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Option<
     };
 
     if let Some(target) = target_opt {
-        let clean_target = target.trim_start_matches('/').to_string();
-        if archive.by_name(&clean_target).is_ok() {
-            return Some(clean_target);
+        if let Some(found) = find_archive_entry(archive, &target) {
+            return Some(found);
         }
     }
 
-    if archive.by_name("Metadata/thumbnail.png").is_ok() {
-        return Some("Metadata/thumbnail.png".to_string());
+    if let Some(found) = find_archive_entry(archive, "Metadata/thumbnail.png") {
+        return Some(found);
     }
-    if archive.by_name("Metadata/thumbnail.jpg").is_ok() {
-        return Some("Metadata/thumbnail.jpg".to_string());
+    if let Some(found) = find_archive_entry(archive, "Metadata/thumbnail.jpg") {
+        return Some(found);
     }
 
     for i in 0..archive.len() {
         if let Ok(file) = archive.by_index(i) {
-            let name = file.name();
-            if name.starts_with("Metadata/")
-                && (name.ends_with(".png") || name.ends_with(".jpg") || name.ends_with(".jpeg"))
+            let name = file.name().to_string();
+            let norm = normalize_zip_path(&name);
+            if norm.starts_with("Metadata/")
+                && (norm.ends_with(".png") || norm.ends_with(".jpg") || norm.ends_with(".jpeg"))
             {
-                return Some(name.to_string());
+                return Some(name);
             }
         }
     }
@@ -350,13 +387,14 @@ fn extract_thumbnail_target_from_rels(xml: &str) -> Option<String> {
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e))
-                if e.name().as_ref() == b"Relationship" =>
+                if e.local_name().as_ref() == b"Relationship" =>
             {
                 let mut is_thumb = false;
                 let mut target = None;
 
                 for attr in e.attributes().flatten() {
-                    match attr.key.as_ref() {
+                    let key = attr.key.local_name();
+                    match key.as_ref() {
                         b"Type" => {
                             let val = String::from_utf8_lossy(&attr.value);
                             if val.contains("thumbnail") {
@@ -443,11 +481,7 @@ fn resolve_object_mesh(
                 result.add_vertex(v.x, v.y, v.z);
             }
             for t in &raw.mesh.triangles {
-                result.add_triangle(
-                    t.v1 + base_vertex,
-                    t.v2 + base_vertex,
-                    t.v3 + base_vertex,
-                );
+                result.add_triangle(t.v1 + base_vertex, t.v2 + base_vertex, t.v3 + base_vertex);
             }
         }
 
@@ -464,17 +498,114 @@ fn resolve_object_mesh(
                 result.add_vertex(x, y, z);
             }
             for t in &child_mesh.triangles {
-                result.add_triangle(
-                    t.v1 + base_vertex,
-                    t.v2 + base_vertex,
-                    t.v3 + base_vertex,
-                );
+                result.add_triangle(t.v1 + base_vertex, t.v2 + base_vertex, t.v3 + base_vertex);
             }
         }
     }
 
     visiting.remove(&object_id);
     result
+}
+
+fn parse_vertex_from_event(e: &quick_xml::events::BytesStart) -> Result<(f32, f32, f32)> {
+    let mut x: Option<f32> = None;
+    let mut y: Option<f32> = None;
+    let mut z: Option<f32> = None;
+    for attr in e.attributes().flatten() {
+        match attr.key.local_name().as_ref() {
+            b"x" => x = String::from_utf8_lossy(&attr.value).parse().ok(),
+            b"y" => y = String::from_utf8_lossy(&attr.value).parse().ok(),
+            b"z" => z = String::from_utf8_lossy(&attr.value).parse().ok(),
+            _ => {}
+        }
+    }
+    let (vx, vy, vz) = (x.unwrap_or(0.0), y.unwrap_or(0.0), z.unwrap_or(0.0));
+    if !vx.is_finite() || !vy.is_finite() || !vz.is_finite() {
+        return Err(Error::ThreeMf(
+            "Vertex contains non-finite coordinates".to_string(),
+        ));
+    }
+    Ok((vx, vy, vz))
+}
+
+fn parse_triangle_from_event(
+    e: &quick_xml::events::BytesStart,
+    num_vertices: usize,
+) -> Result<(u32, u32, u32)> {
+    let mut v1: Option<u32> = None;
+    let mut v2: Option<u32> = None;
+    let mut v3: Option<u32> = None;
+    for attr in e.attributes().flatten() {
+        match attr.key.local_name().as_ref() {
+            b"v1" => v1 = String::from_utf8_lossy(&attr.value).parse().ok(),
+            b"v2" => v2 = String::from_utf8_lossy(&attr.value).parse().ok(),
+            b"v3" => v3 = String::from_utf8_lossy(&attr.value).parse().ok(),
+            _ => {}
+        }
+    }
+    let (v1, v2, v3) = match (v1, v2, v3) {
+        (Some(a), Some(b), Some(c)) => (a, b, c),
+        _ => {
+            return Err(Error::ThreeMf(
+                "Triangle element missing v1, v2, or v3 attribute".to_string(),
+            ))
+        }
+    };
+
+    let n = num_vertices as u32;
+    if v1 >= n || v2 >= n || v3 >= n {
+        return Err(Error::ThreeMf(format!(
+            "Triangle references out-of-bounds vertex index ({}, {}, {}) with only {} vertices in object",
+            v1, v2, v3, n
+        )));
+    }
+    Ok((v1, v2, v3))
+}
+
+fn parse_component_from_event(e: &quick_xml::events::BytesStart) -> Option<ComponentRef> {
+    let mut comp_obj_id = None;
+    let mut comp_transform = None;
+    for attr in e.attributes().flatten() {
+        match attr.key.local_name().as_ref() {
+            b"objectid" => {
+                if let Ok(val) = String::from_utf8_lossy(&attr.value).parse::<u32>() {
+                    comp_obj_id = Some(val);
+                }
+            }
+            b"transform" => {
+                let s = String::from_utf8_lossy(&attr.value);
+                comp_transform = parse_transform_matrix(&s);
+            }
+            _ => {}
+        }
+    }
+    comp_obj_id.map(|object_id| ComponentRef {
+        object_id,
+        transform: comp_transform,
+    })
+}
+
+fn parse_item_from_event(e: &quick_xml::events::BytesStart) -> Option<BuildItem> {
+    let mut item_obj_id = None;
+    let mut item_transform = None;
+    for attr in e.attributes().flatten() {
+        match attr.key.local_name().as_ref() {
+            b"objectid" => {
+                if let Ok(val) = String::from_utf8_lossy(&attr.value).parse::<u32>() {
+                    item_obj_id = Some(val);
+                }
+            }
+            b"transform" => {
+                let s = String::from_utf8_lossy(&attr.value);
+                item_transform = parse_transform_matrix(&s);
+            }
+            _ => {}
+        }
+    }
+    item_obj_id.map(|object_id| BuildItem {
+        object_id,
+        transform: item_transform,
+    })
 }
 
 pub fn parse_model_xml(xml: &str) -> Result<Mesh> {
@@ -490,14 +621,14 @@ pub fn parse_model_xml(xml: &str) -> Result<Mesh> {
 
     loop {
         match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(ref e)) => match e.name().as_ref() {
+            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => match e.local_name().as_ref() {
                 b"object" => {
                     if let Some(id) = current_object_id {
                         objects.insert(id, std::mem::take(&mut current_raw_object));
                     }
                     let mut id = None;
                     for attr in e.attributes().flatten() {
-                        if attr.key.as_ref() == b"id" {
+                        if attr.key.local_name().as_ref() == b"id" {
                             if let Ok(id_val) = String::from_utf8_lossy(&attr.value).parse::<u32>()
                             {
                                 id = Some(id_val);
@@ -507,168 +638,29 @@ pub fn parse_model_xml(xml: &str) -> Result<Mesh> {
                     current_object_id = id;
                     current_raw_object = RawObject::default();
                 }
-                b"component" => {
-                    let mut comp_obj_id = None;
-                    let mut comp_transform = None;
-                    for attr in e.attributes().flatten() {
-                        match attr.key.as_ref() {
-                            b"objectid" => {
-                                if let Ok(val) = String::from_utf8_lossy(&attr.value).parse::<u32>() {
-                                    comp_obj_id = Some(val);
-                                }
-                            }
-                            b"transform" => {
-                                let s = String::from_utf8_lossy(&attr.value);
-                                comp_transform = parse_transform_matrix(&s);
-                            }
-                            _ => {}
-                        }
-                    }
-                    if let Some(obj_id) = comp_obj_id {
-                        current_raw_object.components.push(ComponentRef {
-                            object_id: obj_id,
-                            transform: comp_transform,
-                        });
-                    }
-                }
-                b"item" => {
-                    let mut item_obj_id = None;
-                    let mut item_transform = None;
-                    for attr in e.attributes().flatten() {
-                        match attr.key.as_ref() {
-                            b"objectid" => {
-                                if let Ok(val) = String::from_utf8_lossy(&attr.value).parse::<u32>() {
-                                    item_obj_id = Some(val);
-                                }
-                            }
-                            b"transform" => {
-                                let s = String::from_utf8_lossy(&attr.value);
-                                item_transform = parse_transform_matrix(&s);
-                            }
-                            _ => {}
-                        }
-                    }
-                    if let Some(obj_id) = item_obj_id {
-                        build_items.push(BuildItem {
-                            object_id: obj_id,
-                            transform: item_transform,
-                        });
-                    }
-                }
-                _ => {}
-            },
-            Ok(Event::Empty(ref e)) => match e.name().as_ref() {
-                b"object" => {
-                    if let Some(id) = current_object_id {
-                        objects.insert(id, std::mem::take(&mut current_raw_object));
-                    }
-                    let mut id = None;
-                    for attr in e.attributes().flatten() {
-                        if attr.key.as_ref() == b"id" {
-                            if let Ok(id_val) = String::from_utf8_lossy(&attr.value).parse::<u32>()
-                            {
-                                id = Some(id_val);
-                            }
-                        }
-                    }
-                    if let Some(i) = id {
-                        objects.insert(i, RawObject::default());
-                    }
-                    current_object_id = None;
-                    current_raw_object = RawObject::default();
-                }
                 b"vertex" => {
-                    let mut x = 0.0f32;
-                    let mut y = 0.0f32;
-                    let mut z = 0.0f32;
-                    for attr in e.attributes().flatten() {
-                        match attr.key.as_ref() {
-                            b"x" => {
-                                x = String::from_utf8_lossy(&attr.value).parse().unwrap_or(0.0);
-                            }
-                            b"y" => {
-                                y = String::from_utf8_lossy(&attr.value).parse().unwrap_or(0.0);
-                            }
-                            b"z" => {
-                                z = String::from_utf8_lossy(&attr.value).parse().unwrap_or(0.0);
-                            }
-                            _ => {}
-                        }
-                    }
-                    current_raw_object.mesh.add_vertex(x, y, z);
+                    let (vx, vy, vz) = parse_vertex_from_event(e)?;
+                    current_raw_object.mesh.add_vertex(vx, vy, vz);
                 }
                 b"triangle" => {
-                    let mut v1 = 0u32;
-                    let mut v2 = 0u32;
-                    let mut v3 = 0u32;
-                    for attr in e.attributes().flatten() {
-                        match attr.key.as_ref() {
-                            b"v1" => {
-                                v1 = String::from_utf8_lossy(&attr.value).parse().unwrap_or(0);
-                            }
-                            b"v2" => {
-                                v2 = String::from_utf8_lossy(&attr.value).parse().unwrap_or(0);
-                            }
-                            b"v3" => {
-                                v3 = String::from_utf8_lossy(&attr.value).parse().unwrap_or(0);
-                            }
-                            _ => {}
-                        }
-                    }
+                    let (v1, v2, v3) =
+                        parse_triangle_from_event(e, current_raw_object.mesh.vertex_count())?;
                     current_raw_object.mesh.add_triangle(v1, v2, v3);
                 }
                 b"component" => {
-                    let mut comp_obj_id = None;
-                    let mut comp_transform = None;
-                    for attr in e.attributes().flatten() {
-                        match attr.key.as_ref() {
-                            b"objectid" => {
-                                if let Ok(val) = String::from_utf8_lossy(&attr.value).parse::<u32>() {
-                                    comp_obj_id = Some(val);
-                                }
-                            }
-                            b"transform" => {
-                                let s = String::from_utf8_lossy(&attr.value);
-                                comp_transform = parse_transform_matrix(&s);
-                            }
-                            _ => {}
-                        }
-                    }
-                    if let Some(obj_id) = comp_obj_id {
-                        current_raw_object.components.push(ComponentRef {
-                            object_id: obj_id,
-                            transform: comp_transform,
-                        });
+                    if let Some(comp) = parse_component_from_event(e) {
+                        current_raw_object.components.push(comp);
                     }
                 }
                 b"item" => {
-                    let mut item_obj_id = None;
-                    let mut item_transform = None;
-                    for attr in e.attributes().flatten() {
-                        match attr.key.as_ref() {
-                            b"objectid" => {
-                                if let Ok(val) = String::from_utf8_lossy(&attr.value).parse::<u32>() {
-                                    item_obj_id = Some(val);
-                                }
-                            }
-                            b"transform" => {
-                                let s = String::from_utf8_lossy(&attr.value);
-                                item_transform = parse_transform_matrix(&s);
-                            }
-                            _ => {}
-                        }
-                    }
-                    if let Some(obj_id) = item_obj_id {
-                        build_items.push(BuildItem {
-                            object_id: obj_id,
-                            transform: item_transform,
-                        });
+                    if let Some(item) = parse_item_from_event(e) {
+                        build_items.push(item);
                     }
                 }
                 _ => {}
             },
             Ok(Event::End(ref e)) => {
-                if e.name().as_ref() == b"object" {
+                if e.local_name().as_ref() == b"object" {
                     if let Some(id) = current_object_id {
                         objects.insert(id, std::mem::take(&mut current_raw_object));
                     }
@@ -902,8 +894,8 @@ mod tests {
         // Also test write without thumbnail
         let bytes_no_thumb = write_3mf_to_bytes_with_thumbnail(&orig_mesh, None)
             .expect("Write 3MF without thumbnail");
-        let (_, no_thumb) =
-            read_3mf_from_bytes_with_thumbnail(&bytes_no_thumb).expect("Read 3MF without thumbnail");
+        let (_, no_thumb) = read_3mf_from_bytes_with_thumbnail(&bytes_no_thumb)
+            .expect("Read 3MF without thumbnail");
         assert!(no_thumb.is_none());
     }
 
@@ -917,7 +909,10 @@ mod tests {
         // Translation
         let trans_str = "1 0 0 0 1 0 0 0 1 10.0 -5.0 2.5";
         let trans_mat = parse_transform_matrix(trans_str).expect("Valid matrix");
-        assert_eq!(apply_transform(1.0, 2.0, 3.0, &trans_mat), (11.0, -3.0, 5.5));
+        assert_eq!(
+            apply_transform(1.0, 2.0, 3.0, &trans_mat),
+            (11.0, -3.0, 5.5)
+        );
 
         // Scaling (2x along X, 3x along Y, 0.5x along Z)
         let scale_str = "2 0 0 0 3 0 0 0 0.5 0 0 0";
@@ -982,5 +977,114 @@ mod tests {
         assert!((mesh.vertices[0].y - 20.0).abs() < 1e-4);
         assert!((mesh.vertices[0].z - 0.0).abs() < 1e-4);
     }
-}
 
+    #[test]
+    fn test_parse_model_xml_namespaced_and_non_self_closing() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<m:model xmlns:m="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+  <m:resources>
+    <m:object id="1" type="model">
+      <m:mesh>
+        <m:vertices>
+          <m:vertex x="0.0" y="0.0" z="0.0"></m:vertex>
+          <m:vertex x="1.0" y="0.0" z="0.0"></m:vertex>
+          <m:vertex x="0.0" y="1.0" z="0.0"></m:vertex>
+        </m:vertices>
+        <m:triangles>
+          <m:triangle v1="0" v2="1" v3="2"></m:triangle>
+        </m:triangles>
+      </m:mesh>
+    </m:object>
+  </m:resources>
+  <m:build>
+    <m:item objectid="1" />
+  </m:build>
+</m:model>"#;
+
+        let mesh =
+            parse_model_xml(xml).expect("Should parse namespaced and non-self-closing 3MF XML");
+        assert_eq!(mesh.vertex_count(), 3);
+        assert_eq!(mesh.triangle_count(), 1);
+    }
+
+    #[test]
+    fn test_parse_model_xml_rejects_out_of_bounds_triangle_indices() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+  <resources>
+    <object id="1" type="model">
+      <mesh>
+        <vertices>
+          <vertex x="0.0" y="0.0" z="0.0" />
+          <vertex x="1.0" y="0.0" z="0.0" />
+          <vertex x="0.0" y="1.0" z="0.0" />
+        </vertices>
+        <triangles>
+          <triangle v1="0" v2="99" v3="2" />
+        </triangles>
+      </mesh>
+    </object>
+  </resources>
+  <build>
+    <item objectid="1" />
+  </build>
+</model>"#;
+
+        let res = parse_model_xml(xml);
+        assert!(
+            res.is_err(),
+            "Should reject triangle with out-of-bounds index 99"
+        );
+        let err_msg = format!("{}", res.unwrap_err());
+        assert!(err_msg.contains("out-of-bounds"));
+    }
+
+    #[test]
+    fn test_3mf_windows_backslash_paths() {
+        use zip::write::SimpleFileOptions;
+
+        let mut buf = Cursor::new(Vec::new());
+        {
+            let mut zip = ZipWriter::new(&mut buf);
+            let options =
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+
+            // Windows-style backslashes in ZIP entries
+            zip.start_file(r"3D\3dmodel.model", options).unwrap();
+            let model_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+  <resources>
+    <object id="1" type="model">
+      <mesh>
+        <vertices>
+          <vertex x="0" y="0" z="0"/>
+          <vertex x="1" y="0" z="0"/>
+          <vertex x="0" y="1" z="0"/>
+        </vertices>
+        <triangles>
+          <triangle v1="0" v2="1" v3="2"/>
+        </triangles>
+      </mesh>
+    </object>
+  </resources>
+  <build>
+    <item objectid="1"/>
+  </build>
+</model>"#;
+            zip.write_all(model_xml.as_bytes()).unwrap();
+
+            zip.start_file(r"Metadata\thumbnail.png", options).unwrap();
+            zip.write_all(b"fake_thumbnail_bytes").unwrap();
+
+            zip.finish().unwrap();
+        }
+
+        let zip_bytes = buf.into_inner();
+        let (mesh, thumb) = read_3mf_from_bytes_with_thumbnail(&zip_bytes)
+            .expect("Should load 3MF with Windows-style backslash paths");
+
+        assert_eq!(mesh.vertex_count(), 3);
+        assert_eq!(mesh.triangle_count(), 1);
+        assert_eq!(thumb, Some(b"fake_thumbnail_bytes".to_vec()));
+    }
+}
