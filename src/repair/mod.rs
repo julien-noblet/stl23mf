@@ -15,7 +15,7 @@ pub use cleanup::{
 };
 pub use normals::unify_normals;
 pub use planar::simplify_planar_mesh;
-pub use simplify::{simplify_mesh, SimplifyOptions, SimplifyPreset, SymMat};
+pub use simplify::{SimplifyOptions, SimplifyPreset, SymMat, simplify_mesh};
 pub use voxel::voxel_remesh;
 pub use welding::{compact_vertices, weld_vertices};
 
@@ -867,7 +867,7 @@ mod tests {
 
         add_box(&mut mesh, 0.0, 0.0, 0.0);
         add_box(&mut mesh, 10.0, 10.0, 0.0); // touching along edge
-                                             // Stray floating triangle
+        // Stray floating triangle
         let s0 = mesh.add_vertex(50.0, 50.0, 50.0);
         let s1 = mesh.add_vertex(60.0, 50.0, 50.0);
         let s2 = mesh.add_vertex(50.0, 60.0, 50.0);

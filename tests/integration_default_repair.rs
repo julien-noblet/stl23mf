@@ -1,6 +1,6 @@
 use std::fs::File;
 use std::io::Write;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use tempfile::tempdir;
 
 use stl23mf::io::read_3mf_from_file;
@@ -43,6 +43,7 @@ endsolid quad
         .arg(&input_stl)
         .arg("-o")
         .arg(&output_default_3mf)
+        .stdin(Stdio::null())
         .status()
         .expect("Failed to execute stl23mf");
 
@@ -61,6 +62,7 @@ endsolid quad
         .arg(&output_none_3mf)
         .arg("--repair")
         .arg("none")
+        .stdin(Stdio::null())
         .status()
         .expect("Failed to execute stl23mf with --repair none");
 

@@ -16,7 +16,7 @@ pub use batch::{
 pub use error::{Error, Result};
 pub use mesh::{Mesh, Triangle, Vertex};
 pub use repair::{
-    simplify_mesh, MeshHealth, RepairLevel, RepairPipeline, RepairReport, SimplifyOptions,
-    SimplifyPreset,
+    MeshHealth, RepairLevel, RepairPipeline, RepairReport, SimplifyOptions, SimplifyPreset,
+    simplify_mesh,
 };
-pub use thumbnail::{generate_thumbnail, preview_thumbnail, ThumbnailOptions};
+pub use thumbnail::{ThumbnailOptions, generate_thumbnail, preview_thumbnail};

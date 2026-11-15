@@ -3,8 +3,8 @@ use std::io::Write;
 use std::process::Command;
 use tempfile::tempdir;
 
-use stl23mf::io::{read_3mf_from_file_with_thumbnail, write_3mf_to_file_with_thumbnail};
 use stl23mf::Mesh;
+use stl23mf::io::{read_3mf_from_file_with_thumbnail, write_3mf_to_file_with_thumbnail};
 
 fn create_simple_cube_stl(path: &std::path::Path) {
     let content = r#"solid cube

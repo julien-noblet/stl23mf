@@ -1,10 +1,10 @@
-use std::fs::{create_dir_all, File};
+use std::fs::{File, create_dir_all};
 use std::io::Write;
 use std::process::Command;
 use tempfile::tempdir;
 
-use stl23mf::io::{read_3mf_from_file, write_3mf_to_file};
 use stl23mf::Mesh;
+use stl23mf::io::{read_3mf_from_file, write_3mf_to_file};
 
 fn create_sample_stl(path: &std::path::Path) {
     let content = r#"solid triangle
