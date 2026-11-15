@@ -403,8 +403,10 @@ mod tests {
         assert_eq!(health.open_edges, 6);
         assert!(health.summary_line().contains("Non-manifold"));
         assert!(health.defect_description().contains("6 open edge(s)"));
-        assert!(health
-            .defect_description()
-            .contains("1 non-manifold edge(s)"));
+        assert!(
+            health
+                .defect_description()
+                .contains("1 non-manifold edge(s)")
+        );
     }
 }

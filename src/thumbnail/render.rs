@@ -2,7 +2,7 @@ use std::io::Cursor;
 
 use crate::error::{Error, Result};
 use crate::mesh::Mesh;
-use crate::repair::{simplify_mesh, SimplifyOptions, SimplifyPreset};
+use crate::repair::{SimplifyOptions, SimplifyPreset, simplify_mesh};
 use crate::thumbnail::camera::{BoundingBox, Camera};
 use crate::thumbnail::grid::GridRenderer;
 use crate::thumbnail::rasterizer::{FrameBuffer, Rasterizer};

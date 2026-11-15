@@ -73,11 +73,7 @@ pub fn unify_normals(mesh: &mut Mesh) -> usize {
                 // Check how curr traverses `edge`
                 let curr_direction = curr_edges.iter().find_map(|&(u, v)| {
                     let canon = if u < v { (u, v) } else { (v, u) };
-                    if canon == edge {
-                        Some((u, v))
-                    } else {
-                        None
-                    }
+                    if canon == edge { Some((u, v)) } else { None }
                 });
 
                 // Check how nbr traverses `edge`
@@ -88,11 +84,7 @@ pub fn unify_normals(mesh: &mut Mesh) -> usize {
 
                 let nbr_direction = nbr_edges.iter().find_map(|&(u, v)| {
                     let canon = if u < v { (u, v) } else { (v, u) };
-                    if canon == edge {
-                        Some((u, v))
-                    } else {
-                        None
-                    }
+                    if canon == edge { Some((u, v)) } else { None }
                 });
 
                 if let (Some(curr_dir), Some(nbr_dir)) = (curr_direction, nbr_direction) {
@@ -255,11 +247,7 @@ fn should_flip_open_component(mesh: &Mesh, component: &[usize]) -> bool {
         .reduce(
             || (0.0, 0.0),
             |best, item| {
-                if item.1 > best.1 {
-                    item
-                } else {
-                    best
-                }
+                if item.1 > best.1 { item } else { best }
             },
         );
 

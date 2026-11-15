@@ -4,7 +4,7 @@ use std::process;
 use clap::Parser;
 use stl23mf::batch::{BatchProcessor, StdinPrompt};
 use stl23mf::io::{load_mesh_with_thumbnail, write_3mf_to_file_with_thumbnail};
-use stl23mf::thumbnail::{generate_thumbnail, preview_thumbnail, ThumbnailOptions};
+use stl23mf::thumbnail::{ThumbnailOptions, generate_thumbnail, preview_thumbnail};
 use stl23mf::{
     Cli, MeshHealth, ProgressReporter, RepairLevel, RepairPipeline, RepairReport, SimplifyOptions,
     SimplifyPreset,

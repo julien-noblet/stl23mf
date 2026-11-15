@@ -1,7 +1,7 @@
 use tempfile::tempdir;
 
-use stl23mf::io::{read_3mf_from_file, write_3mf_to_file};
 use stl23mf::Mesh;
+use stl23mf::io::{read_3mf_from_file, write_3mf_to_file};
 
 #[test]
 fn test_roundtrip_3mf_file_io() {

@@ -29,12 +29,12 @@ Directives, invariants géométriques et règles de workflow pour le développem
 
 ## 2. Environnement & Outillage (Nix & Cargo)
 
-- **Nix Flake DevShell** :
-  - Le dépôt dispose d'un `flake.nix` fournissant la toolchain Rust, Cargo, Clippy et rustfmt.
-  - En l'absence de shell actif via direnv, exécuter les commandes via le devShell Nix :
+- **Devenv & Nix Flake** :
+  - Le dépôt utilise `devenv.nix` pour l'environnement de développement (toolchain Rust, Clippy, rustfmt, rust-analyzer, git-hooks) et `flake.nix` pour le build (`nix build`).
+  - Exécuter les commandes dans l'environnement `devenv` :
     ```bash
-    nix develop -c cargo check
-    nix develop -c cargo test
+    devenv shell -- check
+    devenv shell -- test
     ```
 - **Optimisation des commandes CLI** :
   - Respecter la convention RTK en préfixant les commandes shell (`rtk cargo test`, `rtk git status`).

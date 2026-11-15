@@ -6,8 +6,8 @@ use std::path::Path;
 
 use rayon::prelude::*;
 
-use quick_xml::events::Event;
 use quick_xml::Reader as XmlReader;
+use quick_xml::events::Event;
 use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
 
@@ -548,7 +548,7 @@ fn parse_triangle_from_event(
         _ => {
             return Err(Error::ThreeMf(
                 "Triangle element missing v1, v2, or v3 attribute".to_string(),
-            ))
+            ));
         }
     };
 

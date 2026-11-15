@@ -5,9 +5,9 @@ use stl23mf::io::{
 };
 use stl23mf::mesh::{Mesh, Vertex};
 use stl23mf::repair::{RepairLevel, RepairPipeline};
-use stl23mf::thumbnail::{generate_thumbnail, ThumbnailOptions};
-use zip::write::SimpleFileOptions;
+use stl23mf::thumbnail::{ThumbnailOptions, generate_thumbnail};
 use zip::ZipWriter;
+use zip::write::SimpleFileOptions;
 
 #[test]
 fn test_hardening_ascii_stl_uppercase_and_scientific_notation() {
@@ -78,7 +78,7 @@ fn test_hardening_non_finite_coordinate_rejection() {
     // Binary STL with NaN
     let mut data = vec![0u8; 80]; // header
     data.extend_from_slice(&1u32.to_le_bytes()); // 1 triangle
-                                                 // Normal
+    // Normal
     data.extend_from_slice(&[0u8; 12]);
     // V1 with NaN in X
     data.extend_from_slice(&f32::NAN.to_le_bytes());

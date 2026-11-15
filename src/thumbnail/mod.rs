@@ -5,4 +5,4 @@ pub mod rasterizer;
 pub mod render;
 
 pub use preview::preview_thumbnail;
-pub use render::{generate_thumbnail, ThumbnailOptions};
+pub use render::{ThumbnailOptions, generate_thumbnail};

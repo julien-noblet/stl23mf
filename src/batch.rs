@@ -360,7 +360,9 @@ pub trait OverwritePrompt {
     fn confirm_generate_thumbnail(&mut self, is_regeneration: bool) -> bool {
         use std::io::{self, Write};
         if is_regeneration {
-            print!("Source 3MF contains an existing thumbnail. Regenerate new isometric thumbnail? [y/N]: ");
+            print!(
+                "Source 3MF contains an existing thumbnail. Regenerate new isometric thumbnail? [y/N]: "
+            );
             let _ = io::stdout().flush();
             let mut input = String::new();
             if io::stdin().read_line(&mut input).is_ok() {
@@ -1095,7 +1097,7 @@ mod tests {
 
     #[test]
     fn test_scan_directory_recursive_and_symlinks() {
-        use std::fs::{create_dir_all, File};
+        use std::fs::{File, create_dir_all};
         use std::io::Write;
         use tempfile::tempdir;
 
@@ -1137,7 +1139,7 @@ mod tests {
 
     #[test]
     fn test_scan_directory_exclude_output() {
-        use std::fs::{create_dir_all, File};
+        use std::fs::{File, create_dir_all};
         use tempfile::tempdir;
 
         let dir = tempdir().unwrap();
@@ -1282,9 +1284,9 @@ mod tests {
 
     #[test]
     fn test_batch_processor_run() {
-        use crate::io::write_3mf_to_file;
         use crate::Mesh;
-        use std::fs::{create_dir_all, File};
+        use crate::io::write_3mf_to_file;
+        use std::fs::{File, create_dir_all};
         use std::io::Write;
         use tempfile::tempdir;
 
@@ -1368,13 +1370,15 @@ mod tests {
         assert!(table_str.contains("1.0 MB -> 512.0 KB"));
 
         let line = summary.render_summary_line();
-        assert!(line.contains("1 files scanned | 1 successful | 0 copied | 0 skipped | 0 error(s)"));
+        assert!(
+            line.contains("1 files scanned | 1 successful | 0 copied | 0 skipped | 0 error(s)")
+        );
     }
 
     #[test]
     fn test_batch_processor_auto_heal() {
-        use crate::io::write_3mf_to_file;
         use crate::Mesh;
+        use crate::io::write_3mf_to_file;
         use tempfile::tempdir;
 
         let in_dir = tempdir().unwrap();
@@ -1430,8 +1434,8 @@ mod tests {
 
     #[test]
     fn test_batch_processor_auto_heal_does_not_escalate_to_ultra() {
-        use crate::io::write_3mf_to_file;
         use crate::Mesh;
+        use crate::io::write_3mf_to_file;
         use tempfile::tempdir;
 
         let in_dir = tempdir().unwrap();
@@ -1483,8 +1487,8 @@ mod tests {
 
     #[test]
     fn test_batch_processor_with_progress() {
-        use crate::io::write_3mf_to_file;
         use crate::Mesh;
+        use crate::io::write_3mf_to_file;
         use tempfile::tempdir;
 
         let in_dir = tempdir().unwrap();
