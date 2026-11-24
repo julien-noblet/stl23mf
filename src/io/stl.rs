@@ -451,5 +451,119 @@ endsolid test_mesh
         assert!(res.is_err());
         let err_msg = format!("{}", res.unwrap_err());
         assert!(err_msg.contains("Non-finite"));
+
+        let inf_y = "solid test\nfacet normal 0 0 1\nouter loop\nvertex 0.0 inf 0.0\nvertex 1.0 0.0 0.0\nvertex 0.0 1.0 0.0\nendloop\nendfacet\nendsolid\n";
+        assert!(read_stl_from_bytes(inf_y.as_bytes()).is_err());
+
+        let neg_inf_z = "solid test\nfacet normal 0 0 1\nouter loop\nvertex 0.0 0.0 -inf\nvertex 1.0 0.0 0.0\nvertex 0.0 1.0 0.0\nendloop\nendfacet\nendsolid\n";
+        assert!(read_stl_from_bytes(neg_inf_z.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn test_autodetect_binary_with_solid_header_control_chars_without_null() {
+        // Construct binary STL starting with "solid " where no byte after offset 84 is 0x00,
+        // trailing bytes exceed expected_len, and non-ASCII control characters are present.
+        let mut data = Vec::new();
+        let mut header = [b' '; 80];
+        header[..5].copy_from_slice(b"solid");
+        data.extend_from_slice(&header);
+        data.extend_from_slice(&1u32.to_le_bytes());
+
+        // Non-zero byte floats: 1.1f32, 2.3f32, 3.7f32
+        let f_a = 1.1f32.to_le_bytes();
+        let f_b = 2.3f32.to_le_bytes();
+        let f_c = 3.7f32.to_le_bytes();
+        assert!(!f_a.contains(&0) && !f_b.contains(&0) && !f_c.contains(&0));
+
+        // Normal
+        data.extend_from_slice(&f_a);
+        data.extend_from_slice(&f_b);
+        data.extend_from_slice(&f_c);
+        // V1, V2, V3
+        data.extend_from_slice(&f_a);
+        data.extend_from_slice(&f_a);
+        data.extend_from_slice(&f_a);
+        data.extend_from_slice(&f_b);
+        data.extend_from_slice(&f_a);
+        data.extend_from_slice(&f_a);
+        data.extend_from_slice(&f_a);
+        data.extend_from_slice(&f_c);
+        data.extend_from_slice(&f_a);
+        // Attribute byte count with control byte 0x01 (no NUL bytes)
+        data.extend_from_slice(&[0x01, 0x02]);
+        // Extra trailing bytes without NUL so file_len != expected_len
+        data.extend_from_slice(&[0x21; 16]);
+
+        assert!(!data[84..].contains(&0u8));
+        let mesh = read_stl_from_bytes(&data).expect("Should detect binary via control chars");
+        assert_eq!(mesh.triangle_count(), 1);
+    }
+
+    #[test]
+    fn test_ascii_stl_indented_solid_and_short_files() {
+        let indented = "  \t solid indented\nendsolid indented\n";
+        let mesh = read_stl_from_bytes(indented.as_bytes()).unwrap();
+        assert_eq!(mesh.triangle_count(), 0);
+
+        let empty_mesh = read_stl_from_bytes(b"").unwrap();
+        assert_eq!(empty_mesh.triangle_count(), 0);
+    }
+
+    #[test]
+    fn test_binary_stl_zero_triangles_and_header_errors() {
+        let zero_bin = create_synthetic_binary_stl(&[]);
+        let mesh = read_stl_from_bytes(&zero_bin).unwrap();
+        assert_eq!(mesh.triangle_count(), 0);
+        assert_eq!(mesh.vertex_count(), 0);
+
+        // Truncated 40-byte header via read_binary_stl directly
+        let mut short_hdr = Cursor::new(vec![0u8; 40]);
+        assert!(read_binary_stl(&mut short_hdr).is_err());
+
+        // 80-byte header missing 4-byte triangle count
+        let mut missing_count = Cursor::new(vec![0u8; 80]);
+        assert!(read_binary_stl(&mut missing_count).is_err());
+
+        // Non-finite coordinates on Y and Z axes in binary STL
+        let inf_y = create_synthetic_binary_stl(&[(
+            [0.0, f32::INFINITY, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+        )]);
+        assert!(read_stl_from_bytes(&inf_y).is_err());
+        let neg_inf_z = create_synthetic_binary_stl(&[(
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, f32::NEG_INFINITY],
+            [0.0, 1.0, 0.0],
+        )]);
+        assert!(read_stl_from_bytes(&neg_inf_z).is_err());
+    }
+
+    #[test]
+    fn test_ascii_stl_malformed_lines_and_incomplete_facets() {
+        let missing_x = "solid s\nvertex\nendsolid\n";
+        assert!(read_stl_from_bytes(missing_x.as_bytes()).is_err());
+        let missing_y = "solid s\nvertex 1.0\nendsolid\n";
+        assert!(read_stl_from_bytes(missing_y.as_bytes()).is_err());
+        let missing_z = "solid s\nvertex 1.0 2.0\nendsolid\n";
+        assert!(read_stl_from_bytes(missing_z.as_bytes()).is_err());
+
+        let bad_x = "solid s\nvertex abc 0 0\nendsolid\n";
+        assert!(read_stl_from_bytes(bad_x.as_bytes()).is_err());
+        let bad_y = "solid s\nvertex 0 def 0\nendsolid\n";
+        assert!(read_stl_from_bytes(bad_y.as_bytes()).is_err());
+        let bad_z = "solid s\nvertex 0 0 ghi\nendsolid\n";
+        assert!(read_stl_from_bytes(bad_z.as_bytes()).is_err());
+
+        // Incomplete facet (only 2 vertices before endfacet) is ignored without panic
+        let incomplete_facet = "solid s\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nendloop\nendfacet\nendsolid\n";
+        let mesh = read_stl_from_bytes(incomplete_facet.as_bytes()).unwrap();
+        assert_eq!(mesh.triangle_count(), 0);
+    }
+
+    #[test]
+    fn test_read_stl_from_file_nonexistent_errors() {
+        let res = read_stl_from_file("/nonexistent/path/model.stl");
+        assert!(res.is_err());
     }
 }

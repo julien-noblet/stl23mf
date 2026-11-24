@@ -156,4 +156,41 @@ mod tests {
         assert_eq!(mesh.vertex_count(), 3);
         assert_eq!(mesh.triangles[0], Triangle::new(0, 1, 2));
     }
+
+    #[test]
+    fn test_weld_empty_and_non_positive_epsilon() {
+        let mut empty = Mesh::new();
+        assert_eq!(weld_vertices(&mut empty, 1e-4), 0);
+        assert_eq!(compact_vertices(&mut empty), 0);
+
+        let mut mesh = Mesh::new();
+        let v0 = mesh.add_vertex(0.0, 0.0, 0.0);
+        let v1 = mesh.add_vertex(1.0, 0.0, 0.0);
+        let v2 = mesh.add_vertex(0.0, 1.0, 0.0);
+        let v3 = mesh.add_vertex(0.0, 0.0, 1e-6); // within 1e-5 fallback
+        mesh.add_triangle(v0, v1, v2);
+        mesh.add_triangle(v3, v1, v2);
+
+        // epsilon <= 0 falls back to 1e-5
+        assert_eq!(weld_vertices(&mut mesh, 0.0), 1);
+        assert_eq!(compact_vertices(&mut mesh), 1);
+        // Second compact finds 0 unreferenced vertices
+        assert_eq!(compact_vertices(&mut mesh), 0);
+    }
+
+    #[test]
+    fn test_weld_across_grid_cell_boundary_and_outside_tolerance() {
+        let mut mesh = Mesh::new();
+        // Grid cell size = 1e-4 -> boundary at 1.0000
+        let v0 = mesh.add_vertex(0.99996, 0.0, 0.0);
+        let v1 = mesh.add_vertex(1.00004, 0.0, 0.0); // distance = 8e-5 <= 1e-4, in adjacent cell!
+        let v2 = mesh.add_vertex(1.00020, 0.0, 0.0); // distance > 1e-4 from both
+        let v3 = mesh.add_vertex(0.0, 1.0, 0.0);
+        mesh.add_triangle(v0, v2, v3);
+        mesh.add_triangle(v1, v2, v3);
+
+        let welded = weld_vertices(&mut mesh, 1e-4);
+        assert_eq!(welded, 1);
+        assert_eq!(mesh.triangles[1].v1, v0);
+    }
 }

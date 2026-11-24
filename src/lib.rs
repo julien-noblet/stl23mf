@@ -5,6 +5,8 @@ pub mod io;
 pub mod mesh;
 pub mod progress;
 pub mod repair;
+#[cfg(test)]
+pub(crate) mod test_helpers;
 pub mod thumbnail;
 
 pub use cli::Cli;

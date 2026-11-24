@@ -25,7 +25,15 @@ impl ProgressReporter {
             return ProgressReporter::Silent;
         }
 
-        let pb = ProgressBar::new(5);
+        Self::create_single_bar(ProgressBar::new(5))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_single_with_target(draw_target: indicatif::ProgressDrawTarget) -> Self {
+        Self::create_single_bar(ProgressBar::with_draw_target(Some(5), draw_target))
+    }
+
+    fn create_single_bar(pb: ProgressBar) -> Self {
         let style = ProgressStyle::with_template(
             "[{elapsed_precise}] [{bar:30.cyan/blue}] {pos}/{len} ({percent}%) [ETA: {eta_precise}] {msg}",
         )
@@ -44,8 +52,18 @@ impl ProgressReporter {
             return ProgressReporter::Silent;
         }
 
-        let multi = MultiProgress::new();
+        Self::create_batch_bars(MultiProgress::new(), total_files)
+    }
 
+    #[cfg(test)]
+    pub(crate) fn new_batch_with_target(
+        total_files: u64,
+        draw_target: indicatif::ProgressDrawTarget,
+    ) -> Self {
+        Self::create_batch_bars(MultiProgress::with_draw_target(draw_target), total_files)
+    }
+
+    fn create_batch_bars(multi: MultiProgress, total_files: u64) -> Self {
         let global_style = ProgressStyle::with_template(
             "[{elapsed_precise}] [{bar:30.cyan/blue}] {pos}/{len} files ({percent}%) [ETA: {eta_precise}, {per_sec}]",
         )
@@ -179,5 +197,30 @@ mod tests {
         reporter.inc_batch_file();
         reporter.finish_single();
         reporter.finish_batch();
+    }
+
+    #[test]
+    fn test_progress_reporter_single_and_batch_with_hidden_target() {
+        use indicatif::ProgressDrawTarget;
+
+        let single = ProgressReporter::new_single_with_target(ProgressDrawTarget::hidden());
+        assert!(!single.is_silent());
+        single.set_stage(2, 5, "Repairing");
+        let val = single.suspend(|| 99);
+        assert_eq!(val, 99);
+        single.println("single message");
+        single.inc_batch_file(); // no-op for Single
+        single.finish_batch(); // no-op for Single
+        single.finish_single();
+
+        let batch = ProgressReporter::new_batch_with_target(3, ProgressDrawTarget::hidden());
+        assert!(!batch.is_silent());
+        batch.set_stage(1, 5, "Loading");
+        batch.inc_batch_file();
+        let bval = batch.suspend(|| "ok");
+        assert_eq!(bval, "ok");
+        batch.println("batch message");
+        batch.finish_single();
+        batch.finish_batch();
     }
 }

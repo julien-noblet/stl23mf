@@ -1,0 +1,16 @@
+---
+source: tests/snapshot_tests.rs
+expression: "format!(\"{}\\n{}\", open_nm_health.summary_line(),\nopen_nm_health.detailed_block(&open_nm))"
+---
+Status: Non-manifold (2 open boundary edge(s), 1 non-manifold edge(s), 1 shell(s))
+=== Final Mesh Topological Diagnostic ===
+Topology        : Non-manifold
+Shells / Bodies : 1
+Vertices        : 9
+Triangles       : 13
+Total Edges     : 20
+  - Manifold (degree 2)      : 17 (85.0%)
+  - Open boundary (degree 1) : 2
+  - Non-manifold (degree >=3): 1
+Bounding Box    : [20.00 x 10.00 x 10.00]
+==========================================

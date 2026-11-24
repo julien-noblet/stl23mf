@@ -2184,4 +2184,375 @@ mod tests {
         assert_eq!(removed_single, 0);
         assert_eq!(single_open_mesh.triangle_count(), 1);
     }
+
+    #[test]
+    fn test_remove_degenerate_faces_all_variants() {
+        let mut empty = Mesh::new();
+        assert_eq!(remove_degenerate_faces(&mut empty), 0);
+
+        let mut mesh = Mesh::new();
+        let v0 = mesh.add_vertex(0.0, 0.0, 0.0);
+        let v1 = mesh.add_vertex(1.0, 0.0, 0.0);
+        let v2 = mesh.add_vertex(0.0, 1.0, 0.0);
+        mesh.add_triangle(v0, v1, v2); // valid
+        mesh.add_triangle(v0, v0, v1); // v1 == v2
+        mesh.add_triangle(v0, v1, v1); // v2 == v3
+        mesh.add_triangle(v0, v1, v0); // v3 == v1
+        mesh.add_triangle(v0, v0, v0); // all equal
+
+        assert_eq!(remove_degenerate_faces(&mut mesh), 4);
+        assert_eq!(mesh.triangle_count(), 1);
+    }
+
+    #[test]
+    fn test_remove_duplicate_faces_multiplicity_and_empty() {
+        let mut empty = Mesh::new();
+        assert_eq!(remove_duplicate_faces(&mut empty), 0);
+
+        // 3 identical forward copies -> keeps 1, removes 2
+        let mut mesh3 = Mesh::new();
+        let v0 = mesh3.add_vertex(0.0, 0.0, 0.0);
+        let v1 = mesh3.add_vertex(1.0, 0.0, 0.0);
+        let v2 = mesh3.add_vertex(0.0, 1.0, 0.0);
+        mesh3.add_triangle(v0, v1, v2);
+        mesh3.add_triangle(v1, v2, v0);
+        mesh3.add_triangle(v2, v0, v1);
+        assert_eq!(remove_duplicate_faces(&mut mesh3), 2);
+        assert_eq!(mesh3.triangle_count(), 1);
+
+        // 2 forward + 1 reverse + 1 degenerate -> removes all 3 non-degenerate opposing/duplicate faces
+        let mut mesh_mix = Mesh::new();
+        let a = mesh_mix.add_vertex(0.0, 0.0, 0.0);
+        let b = mesh_mix.add_vertex(1.0, 0.0, 0.0);
+        let c = mesh_mix.add_vertex(0.0, 1.0, 0.0);
+        mesh_mix.add_triangle(a, b, c);
+        mesh_mix.add_triangle(b, c, a);
+        mesh_mix.add_triangle(a, c, b);
+        mesh_mix.add_triangle(a, a, b); // degenerate ignored by duplicate pass
+        assert_eq!(remove_duplicate_faces(&mut mesh_mix), 3);
+        assert_eq!(mesh_mix.triangle_count(), 1);
+    }
+
+    #[test]
+    fn test_cap_boundary_holes_edge_cases_and_multiple_holes() {
+        use crate::test_helpers::make_cube;
+
+        let mut empty = Mesh::new();
+        assert_eq!(cap_boundary_holes(&mut empty, 64), 0);
+
+        // Open non-closed chain (1 triangle has 3 boundary edges forming closed loop of size 3,
+        // wait: test max_loop_size < 3 fallback to 64 and skipping loop > max_loop_size)
+        let mut open_quad = Mesh::new();
+        let v0 = open_quad.add_vertex(0.0, 0.0, 0.0);
+        let v1 = open_quad.add_vertex(1.0, 0.0, 0.0);
+        let v2 = open_quad.add_vertex(1.0, 1.0, 0.0);
+        let v3 = open_quad.add_vertex(0.0, 1.0, 0.0);
+        open_quad.add_triangle(v0, v1, v2);
+        open_quad.add_triangle(v0, v2, v3);
+        // Loop has 4 vertices; max_loop_size = 3 should skip it
+        assert_eq!(cap_boundary_holes(&mut open_quad, 3), 0);
+        // max_loop_size < 3 falls back to 64, and duplicate prevention skips single tri etc.
+        let mut cube_2_holes = make_cube([0.0, 0.0, 0.0], 10.0);
+        // Remove bottom (0,1) and top (2,3) faces -> 2 separate 4-vertex holes
+        cube_2_holes.triangles.drain(0..4);
+        assert_eq!(cube_2_holes.triangle_count(), 8);
+
+        let capped = cap_boundary_holes(&mut cube_2_holes, 0); // 0 -> falls back to 64
+        assert_eq!(capped, 2);
+        assert_eq!(cube_2_holes.triangle_count(), 12);
+    }
+
+    #[test]
+    fn test_cap_boundary_holes_advanced_direct_paths() {
+        use crate::test_helpers::{make_open_cube, make_subdivided_plane};
+
+        let mut empty = Mesh::new();
+        assert_eq!(cap_boundary_holes_advanced(&mut empty, 0), 0);
+
+        // Flat open surface patch outer perimeter must NOT be capped
+        let mut flat = make_subdivided_plane(2, 1.0);
+        assert_eq!(cap_boundary_holes_advanced(&mut flat, 0), 0);
+        assert_eq!(flat.triangle_count(), 8);
+
+        // Large 80-vertex open prism (missing top cap): skipped at max=50, capped at max=0
+        let n = 80usize;
+        let mut prism = Mesh::new();
+        let center_bot = prism.add_vertex(0.0, 0.0, 0.0);
+        let mut bot_ring = Vec::with_capacity(n);
+        let mut top_ring = Vec::with_capacity(n);
+        for i in 0..n {
+            let ang = 2.0 * std::f32::consts::PI * (i as f32) / (n as f32);
+            bot_ring.push(prism.add_vertex(10.0 * ang.cos(), 10.0 * ang.sin(), 0.0));
+            top_ring.push(prism.add_vertex(10.0 * ang.cos(), 10.0 * ang.sin(), 5.0));
+        }
+        for i in 0..n {
+            let j = (i + 1) % n;
+            // Bottom cap (normal -Z)
+            prism.add_triangle(center_bot, bot_ring[j], bot_ring[i]);
+            // Side wall quads (normal outward)
+            prism.add_triangle(bot_ring[i], bot_ring[j], top_ring[j]);
+            prism.add_triangle(bot_ring[i], top_ring[j], top_ring[i]);
+        }
+        assert_eq!(cap_boundary_holes_advanced(&mut prism.clone(), 50), 0);
+        assert_eq!(cap_boundary_holes_advanced(&mut prism, 0), 1);
+        let health = crate::repair::diagnostics::MeshHealth::analyze(&prism);
+        assert!(health.is_watertight);
+
+        // 3D figure-8 boundary: two open cubes sharing a corner vertex (0, 0, 1)
+        // where the shared junction vertex has the lowest index (4) on the boundary.
+        let mut fig8 = make_open_cube([0.0, 0.0, 0.0], 1.0);
+        let c2 = make_open_cube([-1.0, -1.0, 0.0], 1.0);
+        let off = fig8.vertex_count() as u32;
+        fig8.vertices.extend(c2.vertices);
+        for t in c2.triangles {
+            fig8.add_triangle(t.v1 + off, t.v2 + off, t.v3 + off);
+        }
+        crate::repair::welding::weld_vertices(&mut fig8, 1e-4);
+        let capped_fig8 = cap_boundary_holes_advanced(&mut fig8, 0);
+        assert_eq!(capped_fig8, 2);
+    }
+
+    #[test]
+    fn test_triangulate_ear_clipping_cw_ccw_and_self_intersecting() {
+        let mut mesh = Mesh::new();
+        // CW square in XY plane -> must trigger reverse ordering and orientation check
+        let v0 = mesh.add_vertex(0.0, 0.0, 0.0);
+        let v1 = mesh.add_vertex(0.0, 2.0, 0.0);
+        let v2 = mesh.add_vertex(2.0, 2.0, 0.0);
+        let v3 = mesh.add_vertex(2.0, 0.0, 0.0);
+
+        let tris = triangulate_ear_clipping(&[v0, v1, v2, v3], &mesh.vertices);
+        assert_eq!(tris.len(), 2);
+        // Must traverse v1 -> v0 (opposite of loop edge v0 -> v1)
+        let has_rev = tris.iter().any(|t| {
+            (t.v1 == v1 && t.v2 == v0) || (t.v2 == v1 && t.v3 == v0) || (t.v3 == v1 && t.v1 == v0)
+        });
+        assert!(has_rev);
+
+        // n < 3 and n == 3
+        assert!(triangulate_ear_clipping(&[v0, v1], &mesh.vertices).is_empty());
+        assert_eq!(
+            triangulate_ear_clipping(&[v0, v1, v2], &mesh.vertices).len(),
+            1
+        );
+
+        // Self-intersecting bowtie polygon: must terminate gracefully without hanging
+        let mut bowtie_mesh = Mesh::new();
+        let b0 = bowtie_mesh.add_vertex(0.0, 0.0, 0.0);
+        let b1 = bowtie_mesh.add_vertex(2.0, 2.0, 0.0);
+        let b2 = bowtie_mesh.add_vertex(2.0, 0.0, 0.0);
+        let b3 = bowtie_mesh.add_vertex(0.0, 2.0, 0.0);
+        let _ = triangulate_ear_clipping(&[b0, b1, b2, b3], &bowtie_mesh.vertices);
+    }
+
+    #[test]
+    fn test_remove_non_manifold_sheets_preserves_non_coplanar_and_free_boundary() {
+        use crate::test_helpers::make_cube;
+
+        let mut empty = Mesh::new();
+        assert_eq!(remove_non_manifold_sheets(&mut empty), 0);
+
+        // Non-coplanar 2-triangle ridge inside a cube attached to non-manifold edges: must NOT be removed
+        let mut mesh = make_cube([0.0, 0.0, 0.0], 10.0);
+        let mid_raised = mesh.add_vertex(5.0, 5.0, 5.0);
+        // Attach two triangles on different planes sharing edge (0, mid_raised) and base edges (0,2), (2,6)
+        mesh.add_triangle(0, 2, mid_raised);
+        mesh.add_triangle(2, 6, mid_raised);
+        let count_before = mesh.triangle_count();
+        assert_eq!(remove_non_manifold_sheets(&mut mesh), 0);
+        assert_eq!(mesh.triangle_count(), count_before);
+
+        // Coplanar sheet with one free degree-1 boundary edge (fin) must be preserved
+        let mut fin_mesh = make_cube([0.0, 0.0, 0.0], 10.0);
+        let tip = fin_mesh.add_vertex(20.0, 5.0, 0.0);
+        fin_mesh.add_triangle(1, tip, 2);
+        assert_eq!(remove_non_manifold_sheets(&mut fin_mesh), 0);
+    }
+
+    #[test]
+    fn test_prune_orphan_islands_edge_cases() {
+        use crate::test_helpers::make_cube;
+
+        let mut empty = Mesh::new();
+        assert_eq!(prune_orphan_islands(&mut empty, 4), 0);
+
+        let mut cube = make_cube([0.0, 0.0, 0.0], 10.0);
+        assert_eq!(prune_orphan_islands(&mut cube, 0), 0);
+        // Single large component -> preserved
+        assert_eq!(prune_orphan_islands(&mut cube, 4), 0);
+
+        // All components <= min_faces -> largest preserved
+        let mut all_small = Mesh::new();
+        let a0 = all_small.add_vertex(0.0, 0.0, 0.0);
+        let a1 = all_small.add_vertex(1.0, 0.0, 0.0);
+        let a2 = all_small.add_vertex(0.0, 1.0, 0.0);
+        let a3 = all_small.add_vertex(1.0, 1.0, 0.0);
+        all_small.add_triangle(a0, a1, a2);
+        all_small.add_triangle(a0, a2, a3); // component of size 2
+        let b0 = all_small.add_vertex(10.0, 0.0, 0.0);
+        let b1 = all_small.add_vertex(11.0, 0.0, 0.0);
+        let b2 = all_small.add_vertex(10.0, 1.0, 0.0);
+        all_small.add_triangle(b0, b1, b2); // component of size 1
+        assert_eq!(prune_orphan_islands(&mut all_small, 4), 1);
+        assert_eq!(all_small.triangle_count(), 2);
+
+        // Two large bodies + 2 stray islands -> only 2 islands removed
+        let mut two_bodies = make_cube([0.0, 0.0, 0.0], 10.0);
+        let c2 = make_cube([20.0, 0.0, 0.0], 10.0);
+        let off = two_bodies.vertex_count() as u32;
+        two_bodies.vertices.extend(c2.vertices);
+        for t in c2.triangles {
+            two_bodies.add_triangle(t.v1 + off, t.v2 + off, t.v3 + off);
+        }
+        for k in 0..2 {
+            let base = 50.0 + (k as f32) * 10.0;
+            let p0 = two_bodies.add_vertex(base, 0.0, 0.0);
+            let p1 = two_bodies.add_vertex(base + 1.0, 0.0, 0.0);
+            let p2 = two_bodies.add_vertex(base, 1.0, 0.0);
+            two_bodies.add_triangle(p0, p1, p2);
+        }
+        assert_eq!(prune_orphan_islands(&mut two_bodies, 4), 2);
+        assert_eq!(two_bodies.triangle_count(), 24);
+    }
+
+    #[test]
+    fn test_split_tangent_seams_and_decouple_edge_cases() {
+        let mut empty = Mesh::new();
+        assert_eq!(split_tangent_seams(&mut empty), 0);
+        assert_eq!(decouple_non_manifold_edges(&mut empty), 0);
+
+        // Unbalanced degree-4 edge (3 forward, 1 backward) -> split_tangent_seams ignores it
+        let mut unbal = Mesh::new();
+        let v0 = unbal.add_vertex(0.0, 0.0, 0.0);
+        let v1 = unbal.add_vertex(10.0, 0.0, 0.0);
+        let a = unbal.add_vertex(0.0, 5.0, 0.0);
+        let b = unbal.add_vertex(0.0, -5.0, 0.0);
+        let c = unbal.add_vertex(0.0, 0.0, 5.0);
+        let d = unbal.add_vertex(0.0, 0.0, -5.0);
+        unbal.add_triangle(v0, v1, a); // fwd
+        unbal.add_triangle(v0, v1, b); // fwd
+        unbal.add_triangle(v0, v1, c); // fwd
+        unbal.add_triangle(v1, v0, d); // bwd
+        assert_eq!(split_tangent_seams(&mut unbal), 0);
+
+        // Degree-5 junction + degree-3 all-forward decoupled cleanly to <= 2 per edge
+        let mut deg5 = Mesh::new();
+        let u0 = deg5.add_vertex(0.0, 0.0, 0.0);
+        let u1 = deg5.add_vertex(10.0, 0.0, 0.0);
+        for k in 0..5 {
+            let ang = (k as f32) * 1.1;
+            let p = deg5.add_vertex(5.0, ang.cos() * 5.0, ang.sin() * 5.0);
+            if k % 2 == 0 {
+                deg5.add_triangle(u0, u1, p);
+            } else {
+                deg5.add_triangle(u1, u0, p);
+            }
+        }
+        assert_eq!(decouple_non_manifold_edges(&mut deg5), 1);
+
+        let mut deg3_fwd = Mesh::new();
+        let w0 = deg3_fwd.add_vertex(0.0, 0.0, 0.0);
+        let w1 = deg3_fwd.add_vertex(10.0, 0.0, 0.0);
+        let q0 = deg3_fwd.add_vertex(0.0, 5.0, 0.0);
+        let q1 = deg3_fwd.add_vertex(0.0, -5.0, 0.0);
+        let q2 = deg3_fwd.add_vertex(0.0, 0.0, 5.0);
+        deg3_fwd.add_triangle(w0, w1, q0);
+        deg3_fwd.add_triangle(w0, w1, q1);
+        deg3_fwd.add_triangle(w0, w1, q2);
+        assert_eq!(decouple_non_manifold_edges(&mut deg3_fwd), 1);
+        let health = crate::repair::diagnostics::MeshHealth::analyze(&deg3_fwd);
+        assert_eq!(health.non_manifold_edges, 0);
+    }
+
+    #[test]
+    fn test_stitch_boundary_gaps_subdivision_and_guards() {
+        let mut empty = Mesh::new();
+        assert_eq!(stitch_boundary_gaps(&mut empty, 0.05), 0);
+
+        // Mismatched T-junction boundary:
+        // Left quad [0, 1] x [0, 2] has 1 edge (1,0)->(1,2).
+        // Right strip [1.02, 2.02] x [0, 2] is split at y=1 -> edges (1.02,2)->(1.02,1) and (1.02,1)->(1.02,0).
+        let mut tjunc = Mesh::new();
+        let l0 = tjunc.add_vertex(0.0, 0.0, 0.0);
+        let l1 = tjunc.add_vertex(1.0, 0.0, 0.0);
+        let l2 = tjunc.add_vertex(1.0, 2.0, 0.0);
+        let l3 = tjunc.add_vertex(0.0, 2.0, 0.0);
+        tjunc.add_triangle(l0, l1, l2);
+        tjunc.add_triangle(l0, l2, l3);
+
+        let r0 = tjunc.add_vertex(1.02, 0.0, 0.0);
+        let r1 = tjunc.add_vertex(2.02, 0.0, 0.0);
+        let r2 = tjunc.add_vertex(2.02, 1.0, 0.0);
+        let r3 = tjunc.add_vertex(1.02, 1.0, 0.0);
+        let r4 = tjunc.add_vertex(2.02, 2.0, 0.0);
+        let r5 = tjunc.add_vertex(1.02, 2.0, 0.0);
+        tjunc.add_triangle(r0, r1, r2);
+        tjunc.add_triangle(r0, r2, r3);
+        tjunc.add_triangle(r3, r2, r4);
+        tjunc.add_triangle(r3, r4, r5);
+
+        assert_eq!(stitch_boundary_gaps(&mut tjunc.clone(), 0.0), 0);
+        assert_eq!(stitch_boundary_gaps(&mut tjunc.clone(), 0.005), 0); // gap > threshold
+
+        let added = stitch_boundary_gaps(&mut tjunc, 0.05);
+        assert!(
+            added >= 2,
+            "Expected Phase 1 subdivision + Phase 2 bridging triangles, got {}",
+            added
+        );
+        // Phase 1 split the left triangle so total triangles > initial (6) + bridging (>= 2)
+        assert!(tjunc.triangle_count() >= 9);
+
+        // Shared endpoint bridging (u_a == v_b -> 1 bridging triangle)
+        let mut shared_ep = Mesh::new();
+        let p0 = shared_ep.add_vertex(0.0, 0.0, 0.0);
+        let p1 = shared_ep.add_vertex(1.0, 0.0, 0.0);
+        let p2 = shared_ep.add_vertex(0.0, 1.0, 0.0);
+        let p3 = shared_ep.add_vertex(1.0, 0.02, 0.0);
+        let p4 = shared_ep.add_vertex(0.0, 1.0, 1.0);
+        shared_ep.add_triangle(p0, p1, p2); // boundary edge (p0 -> p1)
+        shared_ep.add_triangle(p3, p0, p4); // opposing boundary edge (p3 -> p0) with u_a == v_b == p0
+        let added_ep = stitch_boundary_gaps(&mut shared_ep, 0.05);
+        assert_eq!(added_ep, 1);
+    }
+
+    #[test]
+    fn test_prune_open_surface_shells_preserves_small_closed_and_guards() {
+        use crate::test_helpers::make_cube;
+
+        let mut empty = Mesh::new();
+        assert_eq!(prune_open_surface_shells(&mut empty, 0.001), 0);
+
+        let mut large_plus_tiny_closed = make_cube([0.0, 0.0, 0.0], 100.0);
+        assert_eq!(
+            prune_open_surface_shells(&mut large_plus_tiny_closed, 0.0),
+            0
+        );
+
+        // Add tiny CLOSED cube (area = 0.06 vs 60_000 -> << 0.1%, yet closed => MUST NOT be pruned)
+        let tiny_closed = make_cube([200.0, 0.0, 0.0], 0.1);
+        let off = large_plus_tiny_closed.vertex_count() as u32;
+        large_plus_tiny_closed.vertices.extend(tiny_closed.vertices);
+        for t in tiny_closed.triangles {
+            large_plus_tiny_closed.add_triangle(t.v1 + off, t.v2 + off, t.v3 + off);
+        }
+        assert_eq!(
+            prune_open_surface_shells(&mut large_plus_tiny_closed, 0.001),
+            0
+        );
+        assert_eq!(large_plus_tiny_closed.triangle_count(), 24);
+
+        // Two open disconnected triangles where one is larger than the other -> largest preserved even with max_area_fraction = 1.0
+        let mut two_open = Mesh::new();
+        let a0 = two_open.add_vertex(0.0, 0.0, 0.0);
+        let a1 = two_open.add_vertex(10.0, 0.0, 0.0);
+        let a2 = two_open.add_vertex(0.0, 10.0, 0.0);
+        two_open.add_triangle(a0, a1, a2);
+        let b0 = two_open.add_vertex(20.0, 0.0, 0.0);
+        let b1 = two_open.add_vertex(21.0, 0.0, 0.0);
+        let b2 = two_open.add_vertex(20.0, 1.0, 0.0);
+        two_open.add_triangle(b0, b1, b2);
+        assert_eq!(prune_open_surface_shells(&mut two_open, 0.99), 1);
+        assert_eq!(two_open.triangle_count(), 1);
+    }
 }

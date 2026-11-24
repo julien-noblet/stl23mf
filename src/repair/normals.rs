@@ -364,4 +364,50 @@ mod tests {
         let flipped = unify_normals(&mut mesh);
         assert!(flipped > 0, "Should flip inverted open box outward");
     }
+
+    #[test]
+    fn test_unify_normals_edge_cases_and_multi_components() {
+        use crate::test_helpers::{make_cube, make_inverted_cube, make_open_cube};
+
+        // 0 triangles and 1 triangle
+        let mut empty = Mesh::new();
+        assert_eq!(unify_normals(&mut empty), 0);
+
+        let mut single = Mesh::new();
+        let a = single.add_vertex(0.0, 0.0, 0.0);
+        let b = single.add_vertex(1.0, 0.0, 0.0);
+        let c = single.add_vertex(0.0, 1.0, 0.0);
+        single.add_triangle(a, b, c);
+        assert_eq!(unify_normals(&mut single), 0);
+
+        // Two disconnected cubes: one already outward, one inward
+        let mut multi = make_cube([0.0, 0.0, 0.0], 1.0);
+        let inv = make_inverted_cube([10.0, 0.0, 0.0], 1.0);
+        let offset = multi.vertex_count() as u32;
+        multi.vertices.extend(inv.vertices);
+        for t in inv.triangles {
+            multi.add_triangle(t.v1 + offset, t.v2 + offset, t.v3 + offset);
+        }
+
+        let flipped = unify_normals(&mut multi);
+        assert_eq!(flipped, 12);
+        assert!(calculate_signed_volume(&multi, &(0..12).collect::<Vec<_>>()) > 0.9);
+        assert!(calculate_signed_volume(&multi, &(12..24).collect::<Vec<_>>()) > 0.9);
+
+        // Open box already outward -> 0 flips
+        let mut open_out = make_open_cube([0.0, 0.0, 0.0], 2.0);
+        assert_eq!(unify_normals(&mut open_out), 0);
+
+        // Non-manifold degree-3 edge should not hang or panic
+        let mut nm = Mesh::new();
+        let v0 = nm.add_vertex(0.0, 0.0, 0.0);
+        let v1 = nm.add_vertex(1.0, 0.0, 0.0);
+        let v2 = nm.add_vertex(0.0, 1.0, 0.0);
+        let v3 = nm.add_vertex(0.0, -1.0, 0.0);
+        let v4 = nm.add_vertex(0.0, 0.0, 1.0);
+        nm.add_triangle(v0, v1, v2);
+        nm.add_triangle(v0, v1, v3);
+        nm.add_triangle(v0, v1, v4);
+        let _ = unify_normals(&mut nm);
+    }
 }

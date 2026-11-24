@@ -1,10 +1,15 @@
+mod common;
+
+use predicates::prelude::*;
 use std::fs::{File, create_dir_all};
 use std::io::Write;
-use std::process::Command;
 use tempfile::tempdir;
 
 use stl23mf::Mesh;
-use stl23mf::io::{read_3mf_from_file, write_3mf_to_file};
+use stl23mf::io::{
+    read_3mf_from_file, read_3mf_from_file_with_thumbnail, write_3mf_to_file,
+    write_3mf_to_file_with_thumbnail,
+};
 
 fn create_sample_stl(path: &std::path::Path) {
     let content = r#"solid triangle
@@ -17,8 +22,7 @@ facet normal 0 0 1
 endfacet
 endsolid triangle
 "#;
-    let mut f = File::create(path).unwrap();
-    f.write_all(content.as_bytes()).unwrap();
+    common::write_ascii_stl(path, content);
 }
 
 fn create_sample_3mf(path: &std::path::Path) {
@@ -49,23 +53,20 @@ fn test_batch_processing_with_output_directory() {
         .write_all(b"MIT License")
         .unwrap();
 
-    let bin = env!("CARGO_BIN_EXE_stl23mf");
-    let output = Command::new(bin)
+    common::stl23mf_cmd()
         .arg(in_dir.path())
         .arg("-o")
         .arg(out_dir.path())
-        .output()
-        .expect("Failed to execute stl23mf");
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("File")
+                .and(predicate::str::contains("part.stl"))
+                .and(predicate::str::contains("model.3mf"))
+                .and(predicate::str::contains("license.txt"))
+                .and(predicate::str::contains("Summary:")),
+        );
 
-    assert!(output.status.success());
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("File"));
-    assert!(stdout.contains("part.stl"));
-    assert!(stdout.contains("model.3mf"));
-    assert!(stdout.contains("license.txt"));
-    assert!(stdout.contains("Summary:"));
-
-    // Verify converted and copied files
     let expected_stl_out = out_dir.path().join("part.3mf");
     let expected_3mf_out = out_dir.path().join("sub/nested/model.3mf");
     let expected_txt_out = out_dir.path().join("sub/nested/license.txt");
@@ -94,19 +95,10 @@ fn test_batch_processing_in_place() {
         .write_all(b"User manual")
         .unwrap();
 
-    let bin = env!("CARGO_BIN_EXE_stl23mf");
-    let output = Command::new(bin)
-        .arg(in_dir.path())
-        .output()
-        .expect("Failed to execute stl23mf");
+    common::stl23mf_cmd().arg(in_dir.path()).assert().success();
 
-    assert!(output.status.success());
-
-    // STL converted to .3mf in-place
     let generated_3mf = in_dir.path().join("widget.3mf");
     assert!(generated_3mf.exists());
-
-    // Unhandled file untouched
     assert!(file_doc.exists());
     assert_eq!(std::fs::read(&file_doc).unwrap(), b"User manual");
 }
@@ -119,25 +111,20 @@ fn test_batch_processing_force_flag() {
     let file_stl = in_dir.path().join("part.stl");
     create_sample_stl(&file_stl);
 
-    // Pre-create existing output file with placeholder data
     let existing_out = out_dir.path().join("part.3mf");
     File::create(&existing_out)
         .unwrap()
         .write_all(b"old placeholder data")
         .unwrap();
 
-    let bin = env!("CARGO_BIN_EXE_stl23mf");
-    let output = Command::new(bin)
+    common::stl23mf_cmd()
         .arg(in_dir.path())
         .arg("-o")
         .arg(out_dir.path())
         .arg("--force")
-        .output()
-        .expect("Failed to execute stl23mf");
+        .assert()
+        .success();
 
-    assert!(output.status.success());
-
-    // The file should have been overwritten with a valid 3MF
     let mesh = read_3mf_from_file(&existing_out).expect("Should be a valid 3MF");
     assert_eq!(mesh.triangle_count(), 1);
 }
@@ -157,19 +144,128 @@ fn test_batch_processing_skips_symlinks() {
         let _ = symlink(&file_stl, &sym_file);
     }
 
-    let bin = env!("CARGO_BIN_EXE_stl23mf");
-    let output = Command::new(bin)
+    common::stl23mf_cmd()
         .arg(in_dir.path())
         .arg("-o")
         .arg(out_dir.path())
-        .output()
-        .expect("Failed to execute stl23mf");
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("real.stl").and(predicate::str::contains("symlink.stl").not()),
+        );
 
-    assert!(output.status.success());
-    let stdout = String::from_utf8_lossy(&output.stdout);
-
-    assert!(stdout.contains("real.stl"));
-    assert!(!stdout.contains("symlink.stl"));
     assert!(out_dir.path().join("real.3mf").exists());
     assert!(!out_dir.path().join("symlink.3mf").exists());
+}
+
+#[test]
+fn test_batch_fault_tolerant_exits_nonzero_and_converts_valid_files() {
+    let in_dir = tempdir().unwrap();
+    let out_dir = tempdir().unwrap();
+
+    common::write_cube_stl(&in_dir.path().join("good.stl"));
+    let mut bad_bytes = vec![0u8; 80];
+    bad_bytes.extend_from_slice(&100u32.to_le_bytes());
+    std::fs::write(in_dir.path().join("corrupt.stl"), bad_bytes).unwrap();
+
+    common::stl23mf_cmd()
+        .arg(in_dir.path())
+        .arg("-o")
+        .arg(out_dir.path())
+        .arg("--non-interactive")
+        .assert()
+        .failure()
+        .stdout(
+            predicate::str::contains("Failed")
+                .and(predicate::str::contains("1 error(s)"))
+                .and(predicate::str::contains("good.stl")),
+        )
+        .stderr(predicate::str::contains(
+            "Batch processing completed with 1 error(s)",
+        ));
+
+    common::assert_watertight_3mf(&out_dir.path().join("good.3mf"));
+    assert!(!out_dir.path().join("corrupt.3mf").exists());
+}
+
+#[test]
+fn test_batch_stdin_overwrite_prompt_decline_and_accept() {
+    let in_dir = tempdir().unwrap();
+    let out_dir = tempdir().unwrap();
+
+    common::write_cube_stl(&in_dir.path().join("part.stl"));
+    let existing = out_dir.path().join("part.3mf");
+    std::fs::write(&existing, b"placeholder").unwrap();
+
+    // Decline overwrite via stdin -> skips and keeps placeholder
+    common::stl23mf_cmd()
+        .arg(in_dir.path())
+        .arg("-o")
+        .arg(out_dir.path())
+        .write_stdin("n\n")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Skipped"));
+    assert_eq!(std::fs::read(&existing).unwrap(), b"placeholder");
+
+    // Accept overwrite via stdin -> overwrites with valid watertight 3MF
+    common::stl23mf_cmd()
+        .arg(in_dir.path())
+        .arg("-o")
+        .arg(out_dir.path())
+        .write_stdin("y\n")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Converted"));
+    common::assert_watertight_3mf(&existing);
+}
+
+#[test]
+fn test_batch_flags_auto_heal_thumbnail_planar_nested_and_empty() {
+    let in_dir = tempdir().unwrap();
+    let out_dir = in_dir.path().join("nested_out");
+
+    common::write_cube_with_island_stl(&in_dir.path().join("island.stl"));
+    let cube_3mf = in_dir.path().join("with_thumb.3mf");
+    write_3mf_to_file_with_thumbnail(
+        &cube_3mf,
+        &common::make_cube_mesh([0.0, 0.0, 0.0], 10.0),
+        Some(b"OLD_THUMB"),
+    )
+    .unwrap();
+
+    // Run with --auto-heal, --no-thumbnail, --simplify-planar, nested output_dir inside input_dir
+    common::stl23mf_cmd()
+        .arg(in_dir.path())
+        .arg("-o")
+        .arg(&out_dir)
+        .args(["--auto-heal", "--no-thumbnail", "--simplify-planar"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("2 files scanned"));
+
+    let island_out = common::assert_watertight_3mf(&out_dir.join("island.3mf"));
+    assert_eq!(island_out.triangle_count(), 12);
+    let (_, no_t, _) = common::read_3mf_with_thumb_and_health(&out_dir.join("with_thumb.3mf"));
+    assert!(no_t.is_none());
+
+    // Re-run with --regenerate-thumbnail and --force
+    common::stl23mf_cmd()
+        .arg(in_dir.path())
+        .arg("-o")
+        .arg(&out_dir)
+        .args(["--regenerate-thumbnail", "--force", "--non-interactive"])
+        .assert()
+        .success();
+
+    let (_, regen_t) = read_3mf_from_file_with_thumbnail(&out_dir.join("with_thumb.3mf")).unwrap();
+    assert!(regen_t.unwrap().starts_with(b"\x89PNG\r\n\x1a\n"));
+
+    // Empty directory batch
+    let empty_dir = tempdir().unwrap();
+    common::stl23mf_cmd()
+        .arg(empty_dir.path())
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Summary: 0 files scanned"));
 }

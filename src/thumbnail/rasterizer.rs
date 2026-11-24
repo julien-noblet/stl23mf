@@ -257,4 +257,58 @@ mod tests {
             "Rasterizer should draw pixels for the triangle"
         );
     }
+
+    #[test]
+    fn test_blend_pixel_culling_clipping_and_oob_indices() {
+        // 1. FrameBuffer::blend_pixel alpha blending and depth test
+        let mut fb = FrameBuffer::new(4, 4);
+        fb.set_pixel(1, 1, 1.0, [0, 0, 200, 255]);
+        // Behind depth -> ignored
+        fb.blend_pixel(1, 1, 0.5, [255, 0, 0, 128]);
+        let idx = (4 + 1) * 4;
+        assert_eq!(&fb.color_buffer[idx..idx + 4], &[0, 0, 200, 255]);
+        // In front with semi-transparent color -> blended
+        fb.blend_pixel(1, 1, 2.0, [200, 0, 0, 128]);
+        assert!(fb.color_buffer[idx] > 80 && fb.color_buffer[idx + 2] > 50);
+        // Zero alpha on empty pixel -> stays transparent
+        fb.blend_pixel(2, 2, 1.0, [100, 100, 100, 0]);
+        assert_eq!(fb.color_buffer[(2 * 4 + 2) * 4 + 3], 0);
+
+        // 2. Empty mesh and out-of-bounds triangle indices -> no panic, 0 pixels
+        let rasterizer = Rasterizer::new();
+        let empty = Mesh::new();
+        let bbox = BoundingBox {
+            min: Vec3::new(-10.0, -10.0, -10.0),
+            max: Vec3::new(10.0, 10.0, 10.0),
+        };
+        let cam = Camera::new_isometric(&bbox, 32, 32);
+        let mut fb_empty = FrameBuffer::new(32, 32);
+        rasterizer.rasterize_mesh(&mut fb_empty, &empty, &cam);
+        assert!(fb_empty.color_buffer.iter().all(|&b| b == 0));
+
+        // 3. Back-face culling: reversed winding triangle draws 0 pixels
+        let mut back = Mesh::new();
+        back.vertices.push(Vertex::new(-10.0, -10.0, 0.0));
+        back.vertices.push(Vertex::new(0.0, 10.0, 0.0));
+        back.vertices.push(Vertex::new(10.0, -10.0, 0.0));
+        back.triangles.push(Triangle::new(0, 1, 2)); // CW in screen space
+        back.triangles.push(Triangle::new(0, 1, 99)); // out-of-bounds index ignored
+        rasterizer.rasterize_mesh(&mut fb_empty, &back, &cam);
+        assert!(fb_empty.color_buffer.iter().all(|&b| b == 0));
+
+        // 4. Triangle completely outside viewport bounds -> clipped cleanly without panic
+        rasterizer.rasterize_triangle(
+            &mut fb,
+            (100.0, 100.0, 1.0),
+            (110.0, 100.0, 1.0),
+            (100.0, 110.0, 1.0),
+            [255, 255, 255, 255],
+        );
+
+        // 5. Shading upward vs downward normal (orange vs blue emphasis)
+        let up_color = rasterizer.shade_triangle(&Vec3::new(0.0, 1.0, 0.3).normalize());
+        let side_color = rasterizer.shade_triangle(&Vec3::new(-0.8, -0.5, 0.2).normalize());
+        assert!(up_color[0] > side_color[0]);
+        assert!(side_color[2] > side_color[0]);
+    }
 }

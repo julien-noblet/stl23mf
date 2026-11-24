@@ -1,0 +1,16 @@
+---
+source: tests/snapshot_tests.rs
+expression: "format!(\"{}\\n{}\", cube_health.summary_line(),\ncube_health.detailed_block(&cube))"
+---
+Status: Manifold (watertight solid, 1 shells, 0 defects)
+=== Final Mesh Topological Diagnostic ===
+Topology        : Watertight 2-Manifold
+Shells / Bodies : 1
+Vertices        : 8
+Triangles       : 12
+Total Edges     : 18
+  - Manifold (degree 2)      : 18 (100.0%)
+  - Open boundary (degree 1) : 0
+  - Non-manifold (degree >=3): 0
+Bounding Box    : [10.00 x 10.00 x 10.00]
+==========================================

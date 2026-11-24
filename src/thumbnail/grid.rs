@@ -130,4 +130,24 @@ mod tests {
             "Grid lines should be drawn into the framebuffer"
         );
     }
+
+    #[test]
+    fn test_grid_draw_short_line_and_tiny_bbox() {
+        let bbox = BoundingBox {
+            min: Vec3::new(0.0, 0.0, 0.0),
+            max: Vec3::new(0.01, 0.01, 0.01),
+        };
+        let camera = Camera::new_isometric(&bbox, 32, 32);
+        let mut fb = FrameBuffer::new(32, 32);
+        let grid = GridRenderer::new();
+
+        // Direct short line (< 1 pixel)
+        let p0 = Vec3::new(0.0, 0.0, 0.0);
+        let p1 = Vec3::new(0.0001, 0.0001, 0.0);
+        grid.draw_line(&mut fb, &camera, &p0, &p1, [200, 200, 200, 200]);
+
+        // Also render full grid on tiny bbox
+        grid.render_grid(&mut fb, &bbox, &camera);
+        assert!(fb.color_buffer.as_chunks::<4>().0.iter().any(|c| c[3] > 0));
+    }
 }

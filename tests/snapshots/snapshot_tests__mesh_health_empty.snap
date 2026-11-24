@@ -1,0 +1,12 @@
+---
+source: tests/snapshot_tests.rs
+expression: "format!(\"{}\\n{}\", empty_health.summary_line(),\nempty_health.detailed_block(&empty))"
+---
+Status: Non-manifold (empty or unclosed geometry, 0 shell(s))
+=== Final Mesh Topological Diagnostic ===
+Topology        : Non-manifold
+Shells / Bodies : 0
+Vertices        : 0
+Triangles       : 0
+Total Edges     : 0
+==========================================

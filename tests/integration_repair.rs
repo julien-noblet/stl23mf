@@ -5,6 +5,8 @@ use tempfile::tempdir;
 use stl23mf::io::{read_3mf_from_file, read_stl_from_file, write_3mf_to_file};
 use stl23mf::{RepairLevel, RepairPipeline};
 
+mod common;
+
 #[test]
 fn test_end_to_end_repair_pipeline() {
     let dir = tempdir().expect("Failed to create tempdir");
@@ -195,4 +197,84 @@ fn test_candidate_tracking_strictly_better_comparison() {
         RepairLevel::Max.rank(),
         RepairLevel::Extra.rank()
     ));
+}
+
+#[test]
+fn test_binary_stl_extra_repair_gap_stitching_and_thumbnail() {
+    let dir = tempdir().unwrap();
+    let stl_path = dir.path().join("gap_quads.stl");
+    let out_3mf = dir.path().join("gap_quads.3mf");
+
+    let triangles = vec![
+        ([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]),
+        ([0.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]),
+        ([1.02, 0.0, 0.0], [2.02, 0.0, 0.0], [2.02, 1.0, 0.0]),
+        ([1.02, 0.0, 0.0], [2.02, 1.0, 0.0], [1.02, 1.0, 0.0]),
+    ];
+    common::write_binary_stl(&stl_path, &triangles);
+
+    let mut mesh = read_stl_from_file(&stl_path).unwrap();
+    let report = RepairPipeline::new(RepairLevel::Extra).apply(&mut mesh);
+    assert!(report.holes_capped > 0);
+    assert_eq!(mesh.triangle_count(), 6);
+    let health = stl23mf::MeshHealth::analyze(&mesh);
+    assert_eq!(health.non_manifold_edges, 0);
+
+    let thumb = stl23mf::generate_thumbnail(&mesh, &stl23mf::ThumbnailOptions::default()).unwrap();
+    stl23mf::io::write_3mf_to_file_with_thumbnail(&out_3mf, &mesh, Some(&thumb)).unwrap();
+
+    let (reloaded, reloaded_thumb, _) = common::read_3mf_with_thumb_and_health(&out_3mf);
+    assert_eq!(reloaded.triangle_count(), 6);
+    let png_bytes = reloaded_thumb.unwrap();
+    let decoder = png::Decoder::new(std::io::Cursor::new(png_bytes));
+    let mut reader = decoder.read_info().unwrap();
+    let mut buf = vec![0; reader.output_buffer_size()];
+    reader.next_frame(&mut buf).unwrap();
+}
+
+#[test]
+fn test_binary_stl_ultra_voxel_remesh_watertight_3mf() {
+    let dir = tempdir().unwrap();
+    let stl_path = dir.path().join("fin_cube.stl");
+    let out_3mf = dir.path().join("fin_cube_ultra.3mf");
+
+    common::write_non_manifold_voxel_target_stl(&stl_path);
+    let mut mesh = read_stl_from_file(&stl_path).unwrap();
+    assert_eq!(mesh.triangle_count(), 13);
+
+    let report = RepairPipeline::new(RepairLevel::Ultra).apply(&mut mesh);
+    assert!(report.final_triangles > 100);
+    assert!(stl23mf::MeshHealth::analyze(&mesh).is_watertight);
+
+    write_3mf_to_file(&out_3mf, &mesh).unwrap();
+    let reloaded = common::assert_watertight_3mf(&out_3mf);
+    assert!(reloaded.triangle_count() > 100);
+}
+
+#[test]
+fn test_3mf_assembly_repair_and_simplify_pipeline() {
+    let dir = tempdir().unwrap();
+    let in_3mf = dir.path().join("assembly.3mf");
+    let out_3mf = dir.path().join("assembly_repaired.3mf");
+
+    common::write_3mf_assembly(&in_3mf);
+    let mut mesh = stl23mf::io::load_mesh(&in_3mf).unwrap();
+    assert_eq!(mesh.triangle_count(), 24);
+
+    let pipeline = RepairPipeline::new(RepairLevel::Max)
+        .with_planar_simplification(true, 0.5)
+        .with_simplify_options(stl23mf::SimplifyOptions::with_preset(
+            stl23mf::SimplifyPreset::ExtraHigh,
+        ));
+    let _ = pipeline.apply(&mut mesh);
+    write_3mf_to_file(&out_3mf, &mesh).unwrap();
+
+    let reloaded = common::assert_watertight_3mf(&out_3mf);
+    let (min, max) = reloaded.bounding_box().unwrap();
+    assert!((min[0] - 0.0).abs() < 1e-4);
+    assert!((min[1] - 5.0).abs() < 1e-4);
+    assert!((min[2] - 0.0).abs() < 1e-4);
+    assert!((max[0] - 30.0).abs() < 1e-4);
+    assert!((max[1] - 15.0).abs() < 1e-4);
+    assert!((max[2] - 10.0).abs() < 1e-4);
 }

@@ -750,10 +750,14 @@ mod tests {
         assert_eq!(mesh.triangle_count(), 12);
 
         // With ExtraHigh preset (0.001 mm), a perfect cube without redundant planar splits
-        // will preserve its geometric volume and shape
+        // will preserve its geometric volume, bounding box, and watertightness
         let options = SimplifyOptions::with_preset(SimplifyPreset::ExtraHigh);
         let _removed = simplify_mesh(&mut mesh, &options);
-        assert!(mesh.triangle_count() >= 4);
+        assert_eq!(mesh.triangle_count(), 12);
+        assert!(crate::repair::diagnostics::MeshHealth::analyze(&mesh).is_watertight);
+        let (min, max) = mesh.bounding_box().unwrap();
+        assert_eq!(min, [0.0, 0.0, 0.0]);
+        assert_eq!(max, [10.0, 10.0, 10.0]);
     }
 
     #[test]
@@ -868,5 +872,132 @@ mod tests {
         let removed = simplify_mesh(&mut mesh, &options);
         assert_eq!(removed, 0);
         assert_eq!(mesh.triangle_count(), 2);
+    }
+
+    #[test]
+    fn test_optimal_vertex_singular_quadric_fallbacks() {
+        // Single plane z = 0 -> det3() == 0 (singular)
+        let q = SymMat::from_plane(0.0, 0.0, 1.0, 0.0);
+        assert!(q.det3().abs() < 1e-12);
+
+        // Case 1: v1 has lowest error (z=0 vs z=2)
+        let (p_v1, e_v1) = calculate_optimal_vertex(&q, [0.0, 0.0, 0.0], [1.0, 0.0, 2.0]);
+        assert_eq!(p_v1, [0.0, 0.0, 0.0]);
+        assert!(e_v1 < 1e-12);
+
+        // Case 2: v2 has lowest error
+        let (p_v2, e_v2) = calculate_optimal_vertex(&q, [0.0, 0.0, 3.0], [1.0, 0.0, 0.5]);
+        assert_eq!(p_v2, [1.0, 0.0, 0.5]);
+        assert!((e_v2 - 0.25).abs() < 1e-9);
+
+        // Case 3: midpoint has lowest error (v1 at z=-2, v2 at z=+2 -> midpoint at z=0)
+        let (p_mid, e_mid) = calculate_optimal_vertex(&q, [0.0, 0.0, -2.0], [2.0, 0.0, 2.0]);
+        assert_eq!(p_mid, [1.0, 0.0, 0.0]);
+        assert!(e_mid < 1e-12);
+    }
+
+    #[test]
+    fn test_simplify_presets_monotonicity_and_watertightness_on_sphere() {
+        use crate::repair::diagnostics::MeshHealth;
+        use crate::test_helpers::make_uv_sphere;
+
+        let sphere = make_uv_sphere(12, 24, 10.0);
+        assert!(MeshHealth::analyze(&sphere).is_watertight);
+        let initial_tris = sphere.triangle_count();
+
+        let mut prev_tris = initial_tris;
+        for preset in [
+            SimplifyPreset::ExtraHigh,
+            SimplifyPreset::High,
+            SimplifyPreset::Medium,
+            SimplifyPreset::Low,
+            SimplifyPreset::ExtraLow,
+        ] {
+            let mut m = sphere.clone();
+            let _ = simplify_mesh(&mut m, &SimplifyOptions::with_preset(preset));
+            let health = MeshHealth::analyze(&m);
+            assert!(
+                health.is_watertight,
+                "Sphere simplified with {:?} must remain watertight",
+                preset
+            );
+            assert!(
+                m.triangle_count() <= prev_tris,
+                "Expected monotonic reduction for {:?}: {} > {}",
+                preset,
+                m.triangle_count(),
+                prev_tris
+            );
+            prev_tris = m.triangle_count();
+        }
+        assert!(prev_tris < initial_tris);
+    }
+
+    #[test]
+    fn test_simplify_options_aliases_unwelded_and_guards() {
+        use crate::test_helpers::make_uv_sphere;
+
+        assert_eq!(
+            "extrahigh".parse::<SimplifyPreset>().unwrap(),
+            SimplifyPreset::ExtraHigh
+        );
+        assert_eq!(
+            "extra_high".parse::<SimplifyPreset>().unwrap(),
+            SimplifyPreset::ExtraHigh
+        );
+        assert_eq!(
+            "med".parse::<SimplifyPreset>().unwrap(),
+            SimplifyPreset::Medium
+        );
+        assert_eq!(
+            "extralow".parse::<SimplifyPreset>().unwrap(),
+            SimplifyPreset::ExtraLow
+        );
+        assert_eq!(
+            "extra_low".parse::<SimplifyPreset>().unwrap(),
+            SimplifyPreset::ExtraLow
+        );
+
+        // < 4 triangles -> returns 0 immediately
+        let mut tiny = Mesh::new();
+        let a = tiny.add_vertex(0.0, 0.0, 0.0);
+        let b = tiny.add_vertex(1.0, 0.0, 0.0);
+        let c = tiny.add_vertex(0.0, 1.0, 0.0);
+        tiny.add_triangle(a, b, c);
+        assert_eq!(simplify_mesh(&mut tiny, &SimplifyOptions::default()), 0);
+
+        // Unwelded sphere (triplicated vertices like raw STL) triggers auto-weld before QEM
+        let welded_sphere = make_uv_sphere(8, 16, 10.0);
+        let mut unwelded = Mesh::new();
+        for t in &welded_sphere.triangles {
+            let v1 = welded_sphere.vertices[t.v1 as usize];
+            let v2 = welded_sphere.vertices[t.v2 as usize];
+            let v3 = welded_sphere.vertices[t.v3 as usize];
+            let i1 = unwelded.add_vertex(v1.x, v1.y, v1.z);
+            let i2 = unwelded.add_vertex(v2.x, v2.y, v2.z);
+            let i3 = unwelded.add_vertex(v3.x, v3.y, v3.z);
+            unwelded.add_triangle(i1, i2, i3);
+        }
+        assert!(unwelded.vertex_count() > unwelded.triangle_count());
+        let removed = simplify_mesh(
+            &mut unwelded,
+            &SimplifyOptions {
+                preset: None,
+                max_error: Some(0.5),
+                decimate_ratio: None,
+            },
+        );
+        assert!(removed > 0);
+        assert!(crate::repair::diagnostics::MeshHealth::analyze(&unwelded).is_watertight);
+
+        // Decimate ratio 0% removes 0 triangles; 100% clamps target >= 4
+        let mut s0 = welded_sphere.clone();
+        assert_eq!(
+            simplify_mesh(&mut s0, &SimplifyOptions::with_decimate_ratio(0.0)),
+            0
+        );
+        let mut s100 = welded_sphere.clone();
+        let _ = simplify_mesh(&mut s100, &SimplifyOptions::with_decimate_ratio(100.0));
+        assert!(s100.triangle_count() >= 4);
     }
 }

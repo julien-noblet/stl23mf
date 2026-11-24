@@ -663,4 +663,51 @@ mod tests {
             assert!(triangle_normal(&mesh, tri).is_some());
         }
     }
+
+    #[test]
+    fn test_planar_simplification_edge_cases_holes_and_guards() {
+        // < 3 triangles returns 0
+        let mut two_tris = Mesh::new();
+        let a0 = two_tris.add_vertex(0.0, 0.0, 0.0);
+        let a1 = two_tris.add_vertex(1.0, 0.0, 0.0);
+        let a2 = two_tris.add_vertex(1.0, 1.0, 0.0);
+        let a3 = two_tris.add_vertex(0.0, 1.0, 0.0);
+        two_tris.add_triangle(a0, a1, a2);
+        two_tris.add_triangle(a0, a2, a3);
+        assert_eq!(simplify_planar_mesh(&mut two_tris, 0.5), 0);
+
+        // Coplanar ring around a center hole (3x3 grid missing the center quad -> 2 boundary loops)
+        let mut holed = Mesh::new();
+        let mut grid = vec![vec![0u32; 4]; 4];
+        for (y, row) in grid.iter_mut().enumerate() {
+            for (x, cell) in row.iter_mut().enumerate() {
+                *cell = holed.add_vertex(x as f32, y as f32, 0.0);
+            }
+        }
+        for y in 0..3 {
+            for x in 0..3 {
+                if x == 1 && y == 1 {
+                    continue; // hole in center
+                }
+                holed.add_triangle(grid[y][x], grid[y][x + 1], grid[y + 1][x + 1]);
+                holed.add_triangle(grid[y][x], grid[y + 1][x + 1], grid[y + 1][x]);
+            }
+        }
+        // Plus an internal vertex by subdividing one outer quad? Even without, 2 boundary loops must be skipped safely
+        assert_eq!(holed.triangle_count(), 16);
+        assert_eq!(simplify_planar_mesh(&mut holed, 0.5), 0);
+        assert_eq!(holed.triangle_count(), 16);
+
+        // Mesh with degenerate triangle and conflicting winding
+        let mut mixed = Mesh::new();
+        let p0 = mixed.add_vertex(0.0, 0.0, 0.0);
+        let p1 = mixed.add_vertex(1.0, 0.0, 0.0);
+        let p2 = mixed.add_vertex(1.0, 1.0, 0.0);
+        let p3 = mixed.add_vertex(0.0, 1.0, 0.0);
+        mixed.add_triangle(p0, p1, p2);
+        mixed.add_triangle(p2, p0, p3); // conflicting winding along shared edge (p0, p2)
+        mixed.add_triangle(p0, p0, p1); // degenerate triangle
+        assert_eq!(simplify_planar_mesh(&mut mixed, -1.0), 0);
+        assert_eq!(cluster_coplanar_faces(&mixed, 0.0).len(), 2);
+    }
 }

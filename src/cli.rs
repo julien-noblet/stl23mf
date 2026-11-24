@@ -125,4 +125,63 @@ mod tests {
         assert!(cli2.simplify_planar);
         assert!((cli2.planar_angle - 1.2).abs() < 1e-5);
     }
+
+    #[test]
+    fn test_cli_all_defaults_and_options_and_errors() {
+        let def = Cli::try_parse_from(["stl23mf", "part.stl"]).unwrap();
+        assert_eq!(def.input, PathBuf::from("part.stl"));
+        assert!(def.output.is_none());
+        assert!(!def.force);
+        assert_eq!(def.repair, "light");
+        assert!((def.weld_tolerance - 1e-4).abs() < 1e-7);
+        assert_eq!(def.min_island_faces, 4);
+        assert!(def.simplify.is_none());
+        assert!(def.decimate.is_none());
+        assert!(!def.simplify_planar);
+        assert!((def.planar_angle - 0.5).abs() < 1e-6);
+        assert!(!def.auto_heal);
+        assert!(!def.non_interactive);
+        assert!(!def.preview);
+        assert!(!def.regenerate_thumbnail);
+        assert!(!def.no_thumbnail);
+        assert!(!def.progress);
+        assert_eq!(def.verbose, 0);
+
+        // --simplify without value defaults to extra-high
+        let simp_def = Cli::try_parse_from(["stl23mf", "part.stl", "--simplify"]).unwrap();
+        assert_eq!(simp_def.simplify.as_deref(), Some("extra-high"));
+
+        // Explicit flags
+        let full = Cli::try_parse_from([
+            "stl23mf",
+            "in.stl",
+            "-o",
+            "out.3mf",
+            "-f",
+            "-r",
+            "extra",
+            "--weld-tolerance",
+            "0.01",
+            "--min-island-faces",
+            "12",
+            "--simplify",
+            "low",
+            "--decimate",
+            "25.5",
+            "-vvv",
+        ])
+        .unwrap();
+        assert_eq!(full.output, Some(PathBuf::from("out.3mf")));
+        assert!(full.force);
+        assert_eq!(full.repair, "extra");
+        assert!((full.weld_tolerance - 0.01).abs() < 1e-6);
+        assert_eq!(full.min_island_faces, 12);
+        assert_eq!(full.simplify.as_deref(), Some("low"));
+        assert_eq!(full.decimate, Some(25.5));
+        assert_eq!(full.verbose, 3);
+
+        // Missing required input & invalid float
+        assert!(Cli::try_parse_from(["stl23mf"]).is_err());
+        assert!(Cli::try_parse_from(["stl23mf", "in.stl", "--decimate", "notanumber"]).is_err());
+    }
 }

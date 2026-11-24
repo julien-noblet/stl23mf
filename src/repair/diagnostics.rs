@@ -409,4 +409,44 @@ mod tests {
                 .contains("1 non-manifold edge(s)")
         );
     }
+
+    #[test]
+    fn test_diagnostics_detailed_block_multi_components_and_formatting() {
+        use crate::test_helpers::make_cube;
+
+        // Empty mesh summary and defect description
+        let empty = Mesh::new();
+        let empty_h = MeshHealth::analyze(&empty);
+        assert!(
+            empty_h
+                .summary_line()
+                .contains("empty or unclosed geometry")
+        );
+        assert_eq!(empty_h.defect_description(), "0 triangles");
+        let empty_block = empty_h.detailed_block(&empty);
+        assert!(empty_block.contains("Non-manifold"));
+        assert!(!empty_block.contains("Bounding Box"));
+
+        // Two disconnected watertight cubes -> 2 shells
+        let mut multi = make_cube([0.0, 0.0, 0.0], 2.0);
+        let cube2 = make_cube([10.0, 0.0, 0.0], 2.0);
+        let offset = multi.vertex_count() as u32;
+        multi.vertices.extend(cube2.vertices);
+        for t in cube2.triangles {
+            multi.add_triangle(t.v1 + offset, t.v2 + offset, t.v3 + offset);
+        }
+
+        let h_multi = MeshHealth::analyze(&multi);
+        assert!(h_multi.is_watertight);
+        assert_eq!(h_multi.component_count, 2);
+        let block = h_multi.detailed_block(&multi);
+        assert!(block.contains("Watertight 2-Manifold"));
+        assert!(block.contains("Shells / Bodies : 2"));
+        assert!(block.contains("Manifold (degree 2)      : 36 (100.0%)"));
+        assert!(block.contains("Bounding Box    : [12.00 x 2.00 x 2.00]"));
+
+        assert_eq!(MeshHealth::format_penalty_score(usize::MAX), "disqualified");
+        assert_eq!(MeshHealth::format_penalty_score(0), "0");
+        assert_eq!(MeshHealth::format_penalty_score(7), "7");
+    }
 }

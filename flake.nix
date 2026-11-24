@@ -31,6 +31,14 @@
             cargoLock = {
               lockFile = ./Cargo.lock;
             };
+            # PTY allocation (/dev/ptmx) is unavailable inside the Nix build sandbox;
+            # PTY tests are verified via `devenv test`.
+            checkFlags = [ "--skip=pty_" ];
+            meta = with pkgs.lib; {
+              description = "STL to 3MF conversion and mesh repair tool";
+              license = licenses.agpl3Plus;
+              mainProgram = "stl23mf";
+            };
           };
           stl23mf = self.packages.${system}.default;
         }

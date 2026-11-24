@@ -551,6 +551,15 @@ impl BatchProcessor {
     }
 
     pub fn run<P: OverwritePrompt>(&self, prompt: &mut P) -> crate::Result<BatchSummary> {
+        use std::io::IsTerminal;
+        self.run_with_tty(prompt, std::io::stdin().is_terminal())
+    }
+
+    pub(crate) fn run_with_tty<P: OverwritePrompt>(
+        &self,
+        prompt: &mut P,
+        stdin_is_tty: bool,
+    ) -> crate::Result<BatchSummary> {
         if !self.input_dir.exists() {
             return Err(crate::Error::Io(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
@@ -674,9 +683,7 @@ impl BatchProcessor {
                     progress.set_stage(1, 5, format!("Loading {}", entry.relative_path.display()));
                     match crate::io::load_mesh_with_thumbnail(&entry.absolute_path) {
                         Ok((mut mesh, existing_thumbnail)) => {
-                            use std::io::IsTerminal;
-                            let can_prompt =
-                                !self.non_interactive && std::io::stdin().is_terminal();
+                            let can_prompt = !self.non_interactive && stdin_is_tty;
 
                             progress.set_stage(
                                 2,
@@ -1483,6 +1490,9 @@ mod tests {
         let item = &summary.items[0];
         // The mesh should remain non-manifold and NOT be replaced by an Ultra volumetric manifold
         assert!(item.details.contains("[Non-manifold]"));
+        let out_mesh =
+            crate::io::read_3mf_from_file(out_dir.path().join("cube_with_fin.3mf")).unwrap();
+        assert_eq!(out_mesh.triangle_count(), 13);
     }
 
     #[test]
@@ -1510,5 +1520,266 @@ mod tests {
         let summary = processor.run(&mut prompt).unwrap();
         assert_eq!(summary.total_files(), 1);
         assert_eq!(summary.total_success(), 1);
+    }
+
+    struct MockBatchPrompt {
+        overwrite: bool,
+        escalate: bool,
+        thumb: bool,
+        escalations: Vec<String>,
+        thumb_calls: Vec<bool>,
+    }
+
+    impl OverwritePrompt for MockBatchPrompt {
+        fn confirm_overwrite(&mut self, _path: &std::path::Path) -> bool {
+            self.overwrite
+        }
+
+        fn confirm_escalation(&mut self, message: &str) -> bool {
+            self.escalations.push(message.to_string());
+            self.escalate
+        }
+
+        fn confirm_generate_thumbnail(&mut self, is_regeneration: bool) -> bool {
+            self.thumb_calls.push(is_regeneration);
+            self.thumb
+        }
+    }
+
+    #[test]
+    fn test_batch_input_validation_display_and_detect_edge_cases() {
+        use std::io::Write;
+        use tempfile::tempdir;
+
+        assert_eq!(FileType::Stl.to_string(), "STL");
+        assert_eq!(FileType::ThreeMf.to_string(), "3MF");
+        assert_eq!(FileType::Other(String::new()).to_string(), "Unknown");
+        assert_eq!(FileType::Other("pdf".into()).to_string(), "PDF");
+
+        assert_eq!(BatchAction::Converted.to_string(), "Converted");
+        assert_eq!(BatchAction::Repaired.to_string(), "Repaired");
+        assert_eq!(BatchAction::Copied.to_string(), "Copied");
+        assert_eq!(BatchAction::Skipped.to_string(), "Skipped");
+        assert_eq!(BatchAction::Failed.to_string(), "Failed");
+
+        let dir = tempdir().unwrap();
+        let bin_zip = dir.path().join("archive.bin");
+        std::fs::File::create(&bin_zip)
+            .unwrap()
+            .write_all(b"PK\x03\x04payload")
+            .unwrap();
+        assert_eq!(detect_file_type(&bin_zip), FileType::ThreeMf);
+
+        let extless_txt = dir.path().join("README");
+        std::fs::File::create(&extless_txt)
+            .unwrap()
+            .write_all(b"plain text")
+            .unwrap();
+        assert_eq!(
+            detect_file_type(&extless_txt),
+            FileType::Other(String::new())
+        );
+
+        let mut prompt = AlwaysPrompt(false);
+        let missing = BatchProcessor::new(dir.path().join("nope"));
+        assert!(missing.run(&mut prompt).is_err());
+
+        let file_as_dir = BatchProcessor::new(extless_txt);
+        assert!(file_as_dir.run(&mut prompt).is_err());
+    }
+
+    #[test]
+    fn test_batch_inplace_skip_and_overwrite_and_nested_output() {
+        use crate::io::{read_3mf_from_file, write_3mf_to_file};
+        use crate::test_helpers::make_cube;
+        use tempfile::tempdir;
+
+        let in_dir = tempdir().unwrap();
+        let mf_path = in_dir.path().join("part.3mf");
+        write_3mf_to_file(&mf_path, &make_cube([0.0, 0.0, 0.0], 2.0)).unwrap();
+        let txt_path = in_dir.path().join("notes.txt");
+        std::fs::write(&txt_path, b"notes").unwrap();
+
+        // In-place overwrite declined -> 3mf skipped, txt untouched skipped
+        let mut deny = AlwaysPrompt(false);
+        let sum_skip = BatchProcessor::new(in_dir.path().to_path_buf())
+            .run_with_tty(&mut deny, false)
+            .unwrap();
+        assert_eq!(sum_skip.total_files(), 2);
+        assert_eq!(sum_skip.total_skipped(), 2);
+
+        // Nested output dir inside input_dir + existing target txt declined
+        let nested_out = in_dir.path().join("out");
+        std::fs::create_dir_all(&nested_out).unwrap();
+        std::fs::write(nested_out.join("notes.txt"), b"existing").unwrap();
+        let sum_nested = BatchProcessor::new(in_dir.path().to_path_buf())
+            .with_output_dir(Some(nested_out.clone()))
+            .run_with_tty(&mut deny, false)
+            .unwrap();
+        assert_eq!(sum_nested.total_files(), 2);
+        assert_eq!(sum_nested.total_skipped(), 1); // existing notes.txt skipped
+        assert_eq!(sum_nested.total_success(), 1); // part.3mf written
+        assert_eq!(
+            std::fs::read(nested_out.join("notes.txt")).unwrap(),
+            b"existing"
+        );
+        assert_eq!(
+            read_3mf_from_file(nested_out.join("part.3mf"))
+                .unwrap()
+                .triangle_count(),
+            12
+        );
+    }
+
+    #[test]
+    fn test_batch_options_repair_none_simplify_planar_verbose_and_empty() {
+        use crate::io::{read_3mf_from_file_with_thumbnail, write_3mf_to_file_with_thumbnail};
+        use crate::test_helpers::make_subdivided_plane;
+        use tempfile::tempdir;
+
+        let in_dir = tempdir().unwrap();
+        let out_dir = tempdir().unwrap();
+
+        let plane_path = in_dir.path().join("plane.3mf");
+        write_3mf_to_file_with_thumbnail(
+            &plane_path,
+            &make_subdivided_plane(4, 1.0),
+            Some(b"EXISTING_THUMB"),
+        )
+        .unwrap();
+
+        let empty_stl = in_dir.path().join("empty.stl");
+        std::fs::write(&empty_stl, b"solid empty\nendsolid empty\n").unwrap();
+
+        let mut prompt = AlwaysPrompt(false);
+
+        // 1. RepairLevel::None with no_thumbnail
+        let out_none = out_dir.path().join("none");
+        let sum_none = BatchProcessor::new(in_dir.path().to_path_buf())
+            .with_output_dir(Some(out_none.clone()))
+            .with_repair(crate::RepairLevel::None, 1e-4)
+            .with_non_interactive(true)
+            .with_thumbnail_options(true, false, false)
+            .run_with_tty(&mut prompt, false)
+            .unwrap();
+        assert_eq!(sum_none.total_success(), 2);
+        let (m_none, t_none) =
+            read_3mf_from_file_with_thumbnail(out_none.join("plane.3mf")).unwrap();
+        assert_eq!(m_none.triangle_count(), 32);
+        assert!(t_none.is_none());
+
+        // 2. Planar + QEM simplify + regenerate_thumbnail + verbose(2) + min_island_faces + auto_heal (empty bypassed)
+        let out_simp = out_dir.path().join("simp");
+        let sum_simp = BatchProcessor::new(in_dir.path().to_path_buf())
+            .with_output_dir(Some(out_simp.clone()))
+            .with_repair(crate::RepairLevel::Max, 1e-4)
+            .with_min_island_faces(2)
+            .with_planar_simplification(true, 0.5)
+            .with_simplify_options(Some(crate::SimplifyOptions::with_preset(
+                crate::SimplifyPreset::High,
+            )))
+            .with_auto_heal(true)
+            .with_verbose(2)
+            .with_thumbnail_options(false, true, false)
+            .run_with_tty(&mut prompt, false)
+            .unwrap();
+        assert_eq!(sum_simp.total_success(), 2);
+        let (m_simp, t_simp) =
+            read_3mf_from_file_with_thumbnail(out_simp.join("plane.3mf")).unwrap();
+        assert!(m_simp.triangle_count() < 32);
+        let regenerated = t_simp.unwrap();
+        assert_ne!(regenerated.as_slice(), b"EXISTING_THUMB");
+        assert!(regenerated.starts_with(b"\x89PNG\r\n\x1a\n"));
+    }
+
+    #[test]
+    fn test_batch_interactive_tty_escalation_rollback_and_thumbnails() {
+        use crate::io::{read_3mf_from_file_with_thumbnail, write_3mf_to_file_with_thumbnail};
+        use crate::test_helpers::{make_cube_with_attached_fin, make_cube_with_orphan_island};
+        use tempfile::tempdir;
+
+        // 1. Interactive escalation accepted heals orphan island + generates STL thumbnail
+        let in1 = tempdir().unwrap();
+        let out1 = tempdir().unwrap();
+        write_3mf_to_file_with_thumbnail(
+            in1.path().join("island.3mf"),
+            &make_cube_with_orphan_island(),
+            None,
+        )
+        .unwrap();
+        std::fs::write(
+            in1.path().join("tri.stl"),
+            b"solid s\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid\n",
+        )
+        .unwrap();
+
+        let mut accept_prompt = MockBatchPrompt {
+            overwrite: true,
+            escalate: true,
+            thumb: true,
+            escalations: Vec::new(),
+            thumb_calls: Vec::new(),
+        };
+        let sum_accept = BatchProcessor::new(in1.path().to_path_buf())
+            .with_output_dir(Some(out1.path().to_path_buf()))
+            .with_verbose(1)
+            .run_with_tty(&mut accept_prompt, true)
+            .unwrap();
+        assert_eq!(sum_accept.total_success(), 2);
+        assert!(!accept_prompt.escalations.is_empty());
+        assert!(accept_prompt.thumb_calls.contains(&false));
+        assert!(sum_accept.items[0].details.contains("[Manifold]"));
+
+        // 2. Interactive escalation declined + 3MF existing thumbnail preserved when thumb=false
+        let out2 = tempdir().unwrap();
+        let in2 = tempdir().unwrap();
+        write_3mf_to_file_with_thumbnail(
+            in2.path().join("island_thumb.3mf"),
+            &make_cube_with_orphan_island(),
+            Some(b"KEEP_ME"),
+        )
+        .unwrap();
+        let mut decline_prompt = MockBatchPrompt {
+            overwrite: true,
+            escalate: false,
+            thumb: false,
+            escalations: Vec::new(),
+            thumb_calls: Vec::new(),
+        };
+        let sum_decline = BatchProcessor::new(in2.path().to_path_buf())
+            .with_output_dir(Some(out2.path().to_path_buf()))
+            .run_with_tty(&mut decline_prompt, true)
+            .unwrap();
+        assert!(sum_decline.items[0].details.contains("[Non-manifold]"));
+        assert_eq!(decline_prompt.thumb_calls, vec![true]);
+        let (_, preserved) =
+            read_3mf_from_file_with_thumbnail(out2.path().join("island_thumb.3mf")).unwrap();
+        assert_eq!(preserved.as_deref(), Some(b"KEEP_ME".as_slice()));
+
+        // 3. Interactive escalation on non-closable fin cube reaches QEM simplify prompt + rollback + regen thumb=true
+        let in3 = tempdir().unwrap();
+        let out3 = tempdir().unwrap();
+        write_3mf_to_file_with_thumbnail(
+            in3.path().join("fin_cube.3mf"),
+            &make_cube_with_attached_fin(),
+            Some(b"OLD"),
+        )
+        .unwrap();
+        let mut regen_prompt = MockBatchPrompt {
+            overwrite: true,
+            escalate: true,
+            thumb: true,
+            escalations: Vec::new(),
+            thumb_calls: Vec::new(),
+        };
+        let sum_regen = BatchProcessor::new(in3.path().to_path_buf())
+            .with_output_dir(Some(out3.path().to_path_buf()))
+            .run_with_tty(&mut regen_prompt, true)
+            .unwrap();
+        assert_eq!(sum_regen.total_success(), 1);
+        assert!(regen_prompt.escalations.iter().any(|m| m.contains("QEM")));
+        let (_, new_thumb) =
+            read_3mf_from_file_with_thumbnail(out3.path().join("fin_cube.3mf")).unwrap();
+        assert!(new_thumb.unwrap().starts_with(b"\x89PNG\r\n\x1a\n"));
     }
 }

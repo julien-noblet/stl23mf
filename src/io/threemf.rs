@@ -1087,4 +1087,254 @@ mod tests {
         assert_eq!(mesh.triangle_count(), 1);
         assert_eq!(thumb, Some(b"fake_thumbnail_bytes".to_vec()));
     }
+
+    #[test]
+    fn test_resolve_object_cycle_and_depth_guard() {
+        // Direct cycle (1 -> 1) and indirect cycle (1 -> 2 -> 1)
+        let xml_cycles = r#"<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+  <resources>
+    <object id="1" type="model">
+      <mesh>
+        <vertices>
+          <vertex x="0" y="0" z="0"/>
+          <vertex x="1" y="0" z="0"/>
+          <vertex x="0" y="1" z="0"/>
+        </vertices>
+        <triangles><triangle v1="0" v2="1" v3="2"/></triangles>
+      </mesh>
+      <components>
+        <component objectid="1"/>
+        <component objectid="2"/>
+      </components>
+    </object>
+    <object id="2" type="model">
+      <components>
+        <component objectid="1"/>
+        <component objectid="999"/>
+      </components>
+    </object>
+  </resources>
+  <build>
+    <item objectid="1"/>
+  </build>
+</model>"#;
+        let mesh =
+            parse_model_xml(xml_cycles).expect("Cycles must terminate without stack overflow");
+        // Direct triangle on object 1 is preserved; back-edges stop cleanly
+        assert_eq!(mesh.triangle_count(), 1);
+
+        // Depth > 32 chain (35 -> 34 -> ... -> 1)
+        let mut deep_xml = String::from(
+            r#"<?xml version="1.0" encoding="UTF-8"?><model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources>"#,
+        );
+        deep_xml.push_str(
+            r#"<object id="1" type="model"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/></vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object>"#,
+        );
+        for id in 2..=36 {
+            deep_xml.push_str(&format!(
+                r#"<object id="{}" type="model"><components><component objectid="{}"/></components></object>"#,
+                id,
+                id - 1
+            ));
+        }
+        deep_xml.push_str(r#"</resources><build><item objectid="36"/></build></model>"#);
+
+        let deep_mesh = parse_model_xml(&deep_xml).expect("Deep chain > 32 must terminate safely");
+        assert_eq!(deep_mesh.triangle_count(), 0);
+    }
+
+    #[test]
+    fn test_parse_model_xml_3_level_assembly_and_hybrid_object() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+  <resources>
+    <object id="1" type="model">
+      <mesh>
+        <vertices>
+          <vertex x="1" y="0" z="0"/>
+          <vertex x="2" y="0" z="0"/>
+          <vertex x="1" y="1" z="0"/>
+        </vertices>
+        <triangles><triangle v1="0" v2="1" v3="2"/></triangles>
+      </mesh>
+    </object>
+    <object id="2" type="model">
+      <mesh>
+        <vertices>
+          <vertex x="0" y="0" z="0"/>
+          <vertex x="1" y="0" z="0"/>
+          <vertex x="0" y="1" z="0"/>
+        </vertices>
+        <triangles><triangle v1="0" v2="1" v3="2"/></triangles>
+      </mesh>
+      <components>
+        <!-- Scale 2x + translate +10 in X -->
+        <component objectid="1" transform="2 0 0 0 2 0 0 0 2 10 0 0"/>
+      </components>
+    </object>
+    <object id="3" type="model">
+      <components>
+        <!-- Rotate 90 deg around Z: (x, y, z) -> (-y, x, z) -->
+        <component objectid="2" transform="0 1 0 -1 0 0 0 0 1 0 0 0"/>
+      </components>
+    </object>
+  </resources>
+  <build>
+    <!-- Translate +5 in Z -->
+    <item objectid="3" transform="1 0 0 0 1 0 0 0 1 0 0 5"/>
+  </build>
+</model>"#;
+
+        let mesh = parse_model_xml(xml).expect("3-level hybrid assembly should parse");
+        assert_eq!(mesh.triangle_count(), 2);
+        assert_eq!(mesh.vertex_count(), 6);
+
+        // Object 2's direct vertex (0,0,0) -> rot -> (0,0,0) -> item trans -> (0,0,5)
+        assert!((mesh.vertices[0].z - 5.0).abs() < 1e-4);
+        // Object 1's vertex (1,0,0) -> comp2 (12,0,0) -> rotZ (0,12,0) -> item (0,12,5)
+        assert!((mesh.vertices[3].x - 0.0).abs() < 1e-4);
+        assert!((mesh.vertices[3].y - 12.0).abs() < 1e-4);
+        assert!((mesh.vertices[3].z - 5.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn test_parse_model_xml_fallback_without_build_section() {
+        let xml_no_build = r#"<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+  <resources>
+    <object id="1" type="model">
+      <mesh>
+        <vertices>
+          <vertex x="0" y="0" z="0"/>
+          <vertex x="1" y="0" z="0"/>
+          <vertex x="0" y="1" z="0"/>
+        </vertices>
+        <triangles><triangle v1="0" v2="1" v3="2"/></triangles>
+      </mesh>
+    </object>
+    <object id="2" type="model">
+      <components>
+        <component objectid="1" transform="1 0 0 0 1 0 0 0 1 10 0 0"/>
+      </components>
+    </object>
+  </resources>
+</model>"#;
+        let mesh =
+            parse_model_xml(xml_no_build).expect("Should resolve root object without <build>");
+        // Only root object 2 is resolved (not object 1 twice)
+        assert_eq!(mesh.triangle_count(), 1);
+        assert!((mesh.vertices[0].x - 10.0).abs() < 1e-4);
+
+        // Fallback when all objects are component targets (mutual reference, no <build>)
+        let xml_mutual = r#"<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+  <resources>
+    <object id="1" type="model">
+      <mesh>
+        <vertices><vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/></vertices>
+        <triangles><triangle v1="0" v2="1" v3="2"/></triangles>
+      </mesh>
+      <components><component objectid="2"/></components>
+    </object>
+    <object id="2" type="model">
+      <components><component objectid="1"/></components>
+    </object>
+  </resources>
+</model>"#;
+        let mutual_mesh =
+            parse_model_xml(xml_mutual).expect("Mutual reference without <build> should not hang");
+        assert!(mutual_mesh.triangle_count() >= 1);
+    }
+
+    #[test]
+    fn test_parse_model_xml_error_cases() {
+        // Non-finite vertex coordinate
+        let nan_xml = r#"<model><resources><object id="1"><mesh><vertices><vertex x="NaN" y="0" z="0"/></vertices></mesh></object></resources></model>"#;
+        assert!(parse_model_xml(nan_xml).is_err());
+
+        let inf_xml = r#"<model><resources><object id="1"><mesh><vertices><vertex x="0" y="inf" z="0"/></vertices></mesh></object></resources></model>"#;
+        assert!(parse_model_xml(inf_xml).is_err());
+
+        // Missing triangle attribute
+        let bad_tri_xml = r#"<model><resources><object id="1"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/></vertices><triangles><triangle v1="0" v2="1"/></triangles></mesh></object></resources></model>"#;
+        assert!(parse_model_xml(bad_tri_xml).is_err());
+
+        // Mismatched XML tags
+        let bad_xml = r#"<model><resources></wrong></model>"#;
+        assert!(parse_model_xml(bad_xml).is_err());
+
+        // Transform matrix with 13 floats
+        assert!(parse_transform_matrix("1 0 0 0 1 0 0 0 1 0 0 0 99").is_none());
+    }
+
+    #[test]
+    fn test_archive_custom_rels_and_fallbacks() {
+        use crate::test_helpers::make_3mf_zip_bytes;
+
+        let simple_model: &[u8] = br#"<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+  <resources><object id="1" type="model"><mesh>
+    <vertices><vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/></vertices>
+    <triangles><triangle v1="0" v2="1" v3="2"/></triangles>
+  </mesh></object></resources>
+  <build><item objectid="1"/></build>
+</model>"#;
+
+        // 1. Custom model and thumbnail paths via _rels/.rels
+        let custom_rels: &[u8] = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Target="/Parts/custom.model" Id="r0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>
+  <Relationship Target="/Images/custom_thumb.png" Id="r1" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail"/>
+</Relationships>"#;
+        let zip1 = make_3mf_zip_bytes(&[
+            ("_rels/.rels", custom_rels),
+            ("Parts/custom.model", simple_model),
+            ("Images/custom_thumb.png", b"CUSTOM_THUMB"),
+        ]);
+        let (m1, t1) = read_3mf_from_bytes_with_thumbnail(&zip1).unwrap();
+        assert_eq!(m1.triangle_count(), 1);
+        assert_eq!(t1.as_deref(), Some(b"CUSTOM_THUMB".as_slice()));
+
+        // 2. Arbitrary .model path and Metadata/thumbnail.jpg fallback without _rels/.rels
+        let zip2 = make_3mf_zip_bytes(&[
+            ("Nested/part.model", simple_model),
+            ("Metadata/thumbnail.jpg", b"JPG_THUMB"),
+        ]);
+        let (m2, t2) = read_3mf_from_bytes_with_thumbnail(&zip2).unwrap();
+        assert_eq!(m2.triangle_count(), 1);
+        assert_eq!(t2.as_deref(), Some(b"JPG_THUMB".as_slice()));
+
+        // 3. Fallback Metadata/*.jpeg
+        let zip3 = make_3mf_zip_bytes(&[
+            ("3D/3dmodel.model", simple_model),
+            ("Metadata/preview.jpeg", b"JPEG_THUMB"),
+        ]);
+        let (_, t3) = read_3mf_from_bytes_with_thumbnail(&zip3).unwrap();
+        assert_eq!(t3.as_deref(), Some(b"JPEG_THUMB".as_slice()));
+
+        // 4. Valid ZIP with no .model entry
+        let empty_zip = make_3mf_zip_bytes(&[("readme.txt", b"hello")]);
+        assert!(read_3mf_from_bytes(&empty_zip).is_err());
+    }
+
+    #[test]
+    fn test_write_read_3mf_multi_chunk_determinism() {
+        let mut mesh = Mesh::new();
+        let n_tris = 25_000usize; // > CHUNK_SIZE (20_000)
+        for i in 0..n_tris {
+            let x = i as f32;
+            let v0 = mesh.add_vertex(x, 0.0, 0.0);
+            let v1 = mesh.add_vertex(x + 1.0, 0.0, 0.0);
+            let v2 = mesh.add_vertex(x, 1.0, 0.0);
+            mesh.add_triangle(v0, v1, v2);
+        }
+
+        let bytes = write_3mf_to_bytes(&mesh).unwrap();
+        let reloaded = read_3mf_from_bytes(&bytes).unwrap();
+        assert_eq!(reloaded.vertex_count(), n_tris * 3);
+        assert_eq!(reloaded.triangle_count(), n_tris);
+        assert_eq!(reloaded.vertices[20_000 * 3], mesh.vertices[20_000 * 3]);
+        assert_eq!(reloaded.triangles[24_999], mesh.triangles[24_999]);
+    }
 }

@@ -477,4 +477,73 @@ mod tests {
             "Flat 2D plane should safely return 0 without panicking or allocating large grid"
         );
     }
+
+    #[test]
+    fn test_voxel_remesh_guards_and_bbox_preservation() {
+        use crate::test_helpers::make_open_cube;
+
+        // Empty mesh
+        let mut empty = Mesh::new();
+        assert_eq!(voxel_remesh(&mut empty, 32), 0);
+
+        // Non-finite coordinates: all-NaN bbox hits diag !is_finite() guard -> returns 0;
+        // single NaN vertex leaves original mesh intact without panicking.
+        let mut all_nan = Mesh::new();
+        let n0 = all_nan.add_vertex(f32::NAN, f32::NAN, f32::NAN);
+        all_nan.add_triangle(n0, n0, n0);
+        assert_eq!(voxel_remesh(&mut all_nan, 32), 0);
+
+        let mut nan_mesh = Mesh::new();
+        let v0 = nan_mesh.add_vertex(f32::NAN, 0.0, 0.0);
+        let v1 = nan_mesh.add_vertex(1.0, 0.0, 0.0);
+        let v2 = nan_mesh.add_vertex(0.0, 1.0, 1.0);
+        nan_mesh.add_triangle(v0, v1, v2);
+        let _ = voxel_remesh(&mut nan_mesh, 32);
+        assert_eq!(nan_mesh.triangle_count(), 1);
+
+        // Microscopic extent <= 1e-6
+        let mut micro = Mesh::new();
+        let m0 = micro.add_vertex(0.0, 0.0, 0.0);
+        let m1 = micro.add_vertex(1e-8, 0.0, 0.0);
+        let m2 = micro.add_vertex(0.0, 1e-8, 1e-8);
+        micro.add_triangle(m0, m1, m2);
+        assert_eq!(voxel_remesh(&mut micro, 32), 0);
+
+        // Resolution clamp (< 32 clamps to 32, > 256 clamps to 256) and bbox preservation
+        let mut open = make_open_cube([0.0, 0.0, 0.0], 10.0);
+        let count = voxel_remesh(&mut open, 8);
+        assert!(count > 0);
+        assert!(MeshHealth::analyze(&open).is_watertight);
+        let (min, max) = open.bounding_box().unwrap();
+        assert!(min[0] > -2.0 && min[1] > -2.0 && min[2] > -2.0);
+        assert!(max[0] < 12.0 && max[1] < 12.0 && max[2] < 12.0);
+    }
+
+    #[test]
+    fn test_point_triangle_dist_sq_all_voronoi_regions_and_interpolate() {
+        let a = [0.0, 0.0, 0.0];
+        let b = [2.0, 0.0, 0.0];
+        let c = [0.0, 2.0, 0.0];
+
+        // 1. Vertex A region
+        assert!((point_triangle_dist_sq([-1.0, -1.0, 0.0], a, b, c) - 2.0).abs() < 1e-6);
+        // 2. Vertex B region
+        assert!((point_triangle_dist_sq([3.0, -1.0, 0.0], a, b, c) - 2.0).abs() < 1e-6);
+        // 3. Vertex C region
+        assert!((point_triangle_dist_sq([-1.0, 3.0, 0.0], a, b, c) - 2.0).abs() < 1e-6);
+        // 4. Edge AB region
+        assert!((point_triangle_dist_sq([1.0, -2.0, 0.0], a, b, c) - 4.0).abs() < 1e-6);
+        // 5. Edge AC region
+        assert!((point_triangle_dist_sq([-2.0, 1.0, 0.0], a, b, c) - 4.0).abs() < 1e-6);
+        // 6. Edge BC region (midpoint of BC is (1,1,0); point (2,2,0) has dist^2 = 2)
+        assert!((point_triangle_dist_sq([2.0, 2.0, 0.0], a, b, c) - 2.0).abs() < 1e-6);
+        // 7. Interior face region
+        assert!((point_triangle_dist_sq([0.5, 0.5, 3.0], a, b, c) - 9.0).abs() < 1e-6);
+
+        // interpolate_vertex normal vs degenerate diff <= 1e-6
+        let mid = interpolate_vertex([0.0, 0.0, 0.0], [2.0, 4.0, 6.0], 1.0, 1.0, 0.0);
+        assert_eq!(mid, [1.0, 2.0, 3.0]);
+        let quarter = interpolate_vertex([0.0, 0.0, 0.0], [4.0, 0.0, 0.0], -1.0, 3.0, 0.0);
+        assert!((quarter[0] - 1.0).abs() < 1e-6);
+    }
 }

@@ -1,0 +1,5 @@
+---
+source: tests/snapshot_tests.rs
+expression: summary.render_summary_line()
+---
+Summary: 5 files scanned | 3 successful | 1 copied | 1 skipped | 1 error(s)

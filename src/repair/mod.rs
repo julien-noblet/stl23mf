@@ -1214,4 +1214,134 @@ mod tests {
         assert_eq!(report.final_triangles, 12);
         assert_eq!(mesh.triangle_count(), 12);
     }
+
+    #[test]
+    fn test_repair_level_all_aliases_and_display() {
+        for (input, expected) in [
+            ("none", RepairLevel::None),
+            ("0", RepairLevel::None),
+            ("raw", RepairLevel::None),
+            ("light", RepairLevel::Light),
+            ("1", RepairLevel::Light),
+            ("level-1", RepairLevel::Light),
+            ("medium", RepairLevel::Medium),
+            ("med", RepairLevel::Medium),
+            ("max", RepairLevel::Max),
+            ("2", RepairLevel::Max),
+            ("level-2", RepairLevel::Max),
+            ("full", RepairLevel::Max),
+            ("extra", RepairLevel::Extra),
+            ("3", RepairLevel::Extra),
+            ("level-3", RepairLevel::Extra),
+            ("ultra", RepairLevel::Ultra),
+            ("4", RepairLevel::Ultra),
+            ("level-4", RepairLevel::Ultra),
+            ("ULTRA", RepairLevel::Ultra),
+        ] {
+            assert_eq!(input.parse::<RepairLevel>().unwrap(), expected);
+        }
+
+        assert_eq!(RepairLevel::None.to_string(), "none");
+        assert_eq!(RepairLevel::Light.to_string(), "light");
+        assert_eq!(RepairLevel::Medium.to_string(), "medium");
+        assert_eq!(RepairLevel::Max.to_string(), "max");
+        assert_eq!(RepairLevel::Extra.to_string(), "extra");
+        assert_eq!(RepairLevel::Ultra.to_string(), "ultra");
+    }
+
+    #[test]
+    fn test_repair_pipeline_none_and_extra_and_ultra_voxel_execution() {
+        use crate::test_helpers::{
+            make_cube, make_non_manifold_voxel_target, make_subdivided_plane,
+        };
+
+        // 1. RepairLevel::None alone is a complete no-op
+        let mut cube = make_cube([0.0, 0.0, 0.0], 5.0);
+        let rep_none = RepairPipeline::new(RepairLevel::None).apply(&mut cube);
+        assert_eq!(rep_none.initial_triangles, 12);
+        assert_eq!(rep_none.final_triangles, 12);
+        assert_eq!(rep_none.vertices_welded, 0);
+
+        // 2. RepairLevel::None + planar simplification
+        let mut plane = make_subdivided_plane(4, 1.0);
+        let rep_none_planar = RepairPipeline::new(RepairLevel::None)
+            .with_planar_simplification(true, 0.5)
+            .apply(&mut plane);
+        assert!(rep_none_planar.triangles_planar_simplified > 0);
+
+        // 3. RepairLevel::Extra end-to-end on abutting quads with 0.02 gap
+        let mut gap_mesh = Mesh::new();
+        let v0 = gap_mesh.add_vertex(0.0, 0.0, 0.0);
+        let v1 = gap_mesh.add_vertex(1.0, 0.0, 0.0);
+        let v2 = gap_mesh.add_vertex(1.0, 1.0, 0.0);
+        let v3 = gap_mesh.add_vertex(0.0, 1.0, 0.0);
+        gap_mesh.add_triangle(v0, v1, v2);
+        gap_mesh.add_triangle(v0, v2, v3);
+        let v4 = gap_mesh.add_vertex(1.02, 0.0, 0.0);
+        let v5 = gap_mesh.add_vertex(2.02, 0.0, 0.0);
+        let v6 = gap_mesh.add_vertex(2.02, 1.0, 0.0);
+        let v7 = gap_mesh.add_vertex(1.02, 1.0, 0.0);
+        gap_mesh.add_triangle(v4, v5, v6);
+        gap_mesh.add_triangle(v4, v6, v7);
+        let rep_extra = RepairPipeline::new(RepairLevel::Extra).apply(&mut gap_mesh);
+        assert!(rep_extra.holes_capped > 0);
+        assert_eq!(gap_mesh.triangle_count(), 6);
+
+        // 4. RepairLevel::Ultra genuinely triggers voxel_remesh when Max leaves defects!
+        let mut max_mesh = make_non_manifold_voxel_target();
+        let _ = RepairPipeline::new(RepairLevel::Max).apply(&mut max_mesh);
+        assert!(
+            !MeshHealth::analyze(&max_mesh).is_watertight,
+            "Max must leave non-manifold voxel target unclosed"
+        );
+
+        let mut ultra_mesh = make_non_manifold_voxel_target();
+        let rep_ultra = RepairPipeline::new(RepairLevel::Ultra)
+            .with_simplify_options(SimplifyOptions::with_preset(SimplifyPreset::ExtraHigh))
+            .apply(&mut ultra_mesh);
+        assert!(MeshHealth::analyze(&ultra_mesh).is_watertight);
+        assert!(rep_ultra.final_triangles > 100);
+
+        // 5. RepairLevel::Ultra rolls back cleanly on flat 2D plane (18x18 -> 72 boundary edges > 64)
+        let mut flat = make_subdivided_plane(18, 1.0);
+        let rep_flat = RepairPipeline::new(RepairLevel::Ultra).apply(&mut flat);
+        assert_eq!(rep_flat.final_triangles, 648);
+    }
+
+    #[test]
+    fn test_escalate_to_light_max_ultra_level_and_residual_defects() {
+        use crate::test_helpers::{
+            make_cube, make_non_manifold_voxel_target, make_open_cube, make_subdivided_plane,
+        };
+
+        // escalate_to_light & has_residual_defects
+        let mut open = make_open_cube([0.0, 0.0, 0.0], 5.0);
+        assert!(has_residual_defects(&open));
+        let rep_light =
+            RepairPipeline::new(RepairLevel::None).escalate_to_level(&mut open, RepairLevel::Light);
+        assert_eq!(rep_light.holes_capped, 1);
+        assert!(!has_residual_defects(&open));
+
+        // escalate_to_level(None) & escalate_to_max
+        let mut cube = make_cube([0.0, 0.0, 0.0], 5.0);
+        let rep_noop =
+            RepairPipeline::new(RepairLevel::Light).escalate_to_level(&mut cube, RepairLevel::None);
+        assert_eq!(rep_noop.final_triangles, 12);
+        let rep_max =
+            RepairPipeline::new(RepairLevel::Medium).escalate_to_level(&mut cube, RepairLevel::Max);
+        assert_eq!(rep_max.holes_capped, 0);
+
+        // escalate_to_ultra: improvement on non-watertight 3D solid
+        let mut nm_3d = make_non_manifold_voxel_target();
+        let _ = RepairPipeline::new(RepairLevel::Max).apply(&mut nm_3d);
+        let rep_u = RepairPipeline::new(RepairLevel::Extra)
+            .escalate_to_level(&mut nm_3d, RepairLevel::Ultra);
+        assert!(rep_u.final_triangles > 100);
+        assert!(MeshHealth::analyze(&nm_3d).is_watertight);
+
+        // escalate_to_ultra: rollback on flat 2D plane
+        let mut flat = make_subdivided_plane(2, 1.0);
+        let rep_u_flat = RepairPipeline::new(RepairLevel::Extra).escalate_to_ultra(&mut flat);
+        assert_eq!(rep_u_flat.final_triangles, 8);
+    }
 }

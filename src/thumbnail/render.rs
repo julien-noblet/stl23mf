@@ -147,4 +147,56 @@ mod tests {
             generate_thumbnail(&empty, &options).expect("Empty mesh PNG generation failed");
         assert_eq!(&png_bytes[0..8], b"\x89PNG\r\n\x1a\n");
     }
+
+    #[test]
+    fn test_thumbnail_no_grid_transparent_background_and_rectangular_size() {
+        use crate::test_helpers::make_cube;
+
+        let cube = make_cube([0.0, 0.0, 0.0], 10.0);
+        let decode = |bytes: &[u8]| -> (png::OutputInfo, Vec<u8>) {
+            let decoder = png::Decoder::new(Cursor::new(bytes));
+            let mut reader = decoder.read_info().unwrap();
+            let mut buf = vec![0; reader.output_buffer_size()];
+            let info = reader.next_frame(&mut buf).unwrap();
+            (info, buf)
+        };
+
+        let with_grid = generate_thumbnail(
+            &cube,
+            &ThumbnailOptions {
+                width: 160,
+                height: 100,
+                show_grid: true,
+            },
+        )
+        .unwrap();
+        let without_grid = generate_thumbnail(
+            &cube,
+            &ThumbnailOptions {
+                width: 160,
+                height: 100,
+                show_grid: false,
+            },
+        )
+        .unwrap();
+
+        let (info_g, buf_g) = decode(&with_grid);
+        let (info_ng, buf_ng) = decode(&without_grid);
+        assert_eq!(info_ng.width, 160);
+        assert_eq!(info_ng.height, 100);
+        assert_eq!(info_g.width, 160);
+
+        // Background corner pixel (0,0) must remain 100% transparent
+        assert_eq!(buf_ng[3], 0);
+
+        let non_empty_g = buf_g.as_chunks::<4>().0.iter().filter(|c| c[3] > 0).count();
+        let non_empty_ng = buf_ng
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|c| c[3] > 0)
+            .count();
+        assert!(non_empty_ng > 0);
+        assert!(non_empty_g > non_empty_ng);
+    }
 }

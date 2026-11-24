@@ -307,4 +307,49 @@ mod tests {
         let rotated = camera.rotate_normal(&n);
         assert!((rotated.length() - 1.0).abs() < 1e-4);
     }
+
+    #[test]
+    fn test_vec3_ops_and_degenerate_point_and_autofit() {
+        let a = Vec3::new(1.0, 2.0, 3.0);
+        let b = Vec3::new(4.0, -1.0, 2.0);
+        assert_eq!(a.add(&b), Vec3::new(5.0, 1.0, 5.0));
+        assert_eq!(a.sub(&b), Vec3::new(-3.0, 3.0, 1.0));
+        assert_eq!(a.scale(2.0), Vec3::new(2.0, 4.0, 6.0));
+        assert!((a.dot(&b) - 8.0).abs() < 1e-6);
+        assert_eq!(
+            Vec3::new(1.0, 0.0, 0.0).cross(&Vec3::new(0.0, 1.0, 0.0)),
+            Vec3::new(0.0, 0.0, 1.0)
+        );
+        assert_eq!(
+            Vec3::new(0.0, 0.0, 0.0).normalize(),
+            Vec3::new(0.0, 0.0, 1.0)
+        );
+
+        // Single-point degenerate bounding box (zero extent on all 3 axes)
+        let pt_bbox = BoundingBox {
+            min: Vec3::new(5.0, 5.0, 5.0),
+            max: Vec3::new(5.0, 5.0, 5.0),
+        };
+        let pt_cam = Camera::new_isometric(&pt_bbox, 256, 256);
+        assert!(pt_cam.scale.is_finite() && pt_cam.scale > 0.0);
+
+        // Huge (1e5) and tiny (1e-2) cube auto-fit: all 8 corners fit inside viewport
+        for extent in [1e5f32, 1e-2f32] {
+            let bbox = BoundingBox {
+                min: Vec3::new(0.0, 0.0, 0.0),
+                max: Vec3::new(extent, extent, extent),
+            };
+            let cam = Camera::new_isometric(&bbox, 512, 512);
+            assert!(cam.scale.is_finite() && cam.scale > 0.0);
+            for x in [0.0, extent] {
+                for y in [0.0, extent] {
+                    for z in [0.0, extent] {
+                        let (sx, sy, sz) = cam.project(&Vec3::new(x, y, z));
+                        assert!((0.0..=512.0).contains(&sx) && (0.0..=512.0).contains(&sy));
+                        assert!(sz.is_finite());
+                    }
+                }
+            }
+        }
+    }
 }
