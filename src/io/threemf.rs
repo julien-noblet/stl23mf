@@ -245,9 +245,10 @@ fn find_archive_entry<R: Read + Seek>(archive: &mut ZipArchive<R>, target: &str)
     }
     for i in 0..archive.len() {
         if let Ok(file) = archive.by_index(i) {
-            let name = file.name();
-            if normalize_zip_path(name).eq_ignore_ascii_case(&norm_target) {
-                return Some(name.to_string());
+            if let Ok(name) = file.name() {
+                if normalize_zip_path(&name).eq_ignore_ascii_case(&norm_target) {
+                    return Some(name.into_owned());
+                }
             }
         }
     }
@@ -282,10 +283,11 @@ fn locate_model_path<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<Stri
 
     for i in 0..archive.len() {
         if let Ok(file) = archive.by_index(i) {
-            let name = file.name().to_string();
-            let norm = normalize_zip_path(&name);
-            if norm.ends_with(".model") {
-                return Ok(name);
+            if let Ok(name) = file.name() {
+                let norm = normalize_zip_path(&name);
+                if norm.ends_with(".model") {
+                    return Ok(name.into_owned());
+                }
             }
         }
     }
@@ -367,12 +369,13 @@ fn locate_thumbnail_path<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Option<
 
     for i in 0..archive.len() {
         if let Ok(file) = archive.by_index(i) {
-            let name = file.name().to_string();
-            let norm = normalize_zip_path(&name);
-            if norm.starts_with("Metadata/")
-                && (norm.ends_with(".png") || norm.ends_with(".jpg") || norm.ends_with(".jpeg"))
-            {
-                return Some(name);
+            if let Ok(name) = file.name() {
+                let norm = normalize_zip_path(&name);
+                if norm.starts_with("Metadata/")
+                    && (norm.ends_with(".png") || norm.ends_with(".jpg") || norm.ends_with(".jpeg"))
+                {
+                    return Some(name.into_owned());
+                }
             }
         }
     }
